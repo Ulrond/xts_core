@@ -21,6 +21,7 @@
 # *
 #* ******************************************************************************
 
+import json
 import sys
 
 import pytest
@@ -38,6 +39,7 @@ def run(monkeypatch, tmp_path, capfd):
     monkeypatch.setenv("COLUMNS", "300")
     monkeypatch.setattr(xts_alias, "CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setattr(xts_alias, "ALIAS_FILE", str(tmp_path / "aliases.json"))
+    monkeypatch.setenv("XTS_NO_UPDATE_CHECK", "1")  # the update check tests turn it back on
 
     def _run(*args):
         monkeypatch.setattr(sys, "argv", ["xts", *map(str, args)])
@@ -221,3 +223,113 @@ def test_removing_one_of_two_names_for_a_file_keeps_the_other_working(run, sourc
     run("alias", "add", sources["same"], "--name", "twin")
     assert run("alias", "remove", "twin")[0] == 0
     assert run("same", "run", "hi")[:2] == (0, "same\n")
+
+
+CHECKED = "check:\n  command: |\n    %s\nrun:\n  hi:\n    command: echo hi\n"
+
+
+DAY0 = 10 * xts_alias.CHECK_INTERVAL
+
+
+@pytest.fixture
+def checking(monkeypatch):
+    """Turn the daily update check back on."""
+    monkeypatch.delenv("XTS_NO_UPDATE_CHECK")
+
+
+def add_checked(run, tmp_path, command, name="core"):
+    path = tmp_path / f"{name}.xts"
+    path.write_text(CHECKED % command, encoding="utf-8")
+    assert run("alias", "add", path, "--name", name)[0] == 0
+    return path
+
+
+def test_alias_check_lines_shown_on_stderr_once_a_day(run, tmp_path, checking):
+    add_checked(run, tmp_path, "echo 'xts has moved: run xts core skills update'")
+    (tmp_path / "update_check.json").unlink(missing_ok=True)
+    code, out, err = run("alias", "list")
+    assert code == 0
+    assert "core: xts has moved: run xts core skills update" in err
+    assert "xts has moved" not in out
+    assert "xts has moved" not in run("alias", "list")[2]
+
+
+def test_check_runs_again_after_a_day(run, tmp_path, checking, monkeypatch):
+    add_checked(run, tmp_path, "echo moved")
+    (tmp_path / "update_check.json").unlink(missing_ok=True)
+    xts_alias.update_notice(now=DAY0)
+    assert xts_alias.updates_needed() == ["core: moved"]
+    with open(xts_alias._check_file()) as f:
+        assert json.load(f) == {"time": DAY0}
+    monkeypatch.setattr(xts_alias, "updates_needed", lambda: ["core: moved"])
+    import io, contextlib
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        xts_alias.update_notice(now=DAY0 + 60)
+    assert err.getvalue() == ""
+    with contextlib.redirect_stderr(err):
+        xts_alias.update_notice(now=DAY0 + xts_alias.CHECK_INTERVAL)
+    assert "core: moved" in err.getvalue()
+
+
+def test_quiet_check_prints_nothing(run, tmp_path, checking):
+    add_checked(run, tmp_path, "true")
+    (tmp_path / "update_check.json").unlink(missing_ok=True)
+    assert run("alias", "list")[2] == ""
+
+
+def test_failing_or_slow_check_stays_quiet(run, tmp_path, checking, monkeypatch):
+    add_checked(run, tmp_path, "echo offline; exit 2", name="broken")
+    add_checked(run, tmp_path, "sleep 5; echo late", name="slow")
+    monkeypatch.setattr(xts_alias, "CHECK_TIMEOUT", 1)
+    (tmp_path / "update_check.json").unlink(missing_ok=True)
+    code, _, err = run("alias", "list")
+    assert code == 0
+    assert "offline" not in err and "late" not in err
+
+
+def test_changed_url_alias_reported_by_daily_check(run, tmp_path, checking, monkeypatch):
+    (cached := tmp_path / "web.xts").write_text(GOOD % "web", encoding="utf-8")
+    xts_alias.add_alias("web", str(cached), "http://host/web.xts")
+    monkeypatch.setattr(xts_alias.requests, "get", lambda *a, **k: Reply(GOOD % "new"))
+    assert xts_alias.updates_needed() == ["web: its file has changed. Run: xts alias refresh web"]
+
+
+def test_unreachable_url_is_not_reported_as_changed(run, tmp_path, checking, monkeypatch):
+    (cached := tmp_path / "web.xts").write_text(GOOD % "web", encoding="utf-8")
+    xts_alias.add_alias("web", str(cached), "http://host/web.xts")
+
+    def offline(*_a, **_k):
+        raise xts_alias.requests.ConnectionError("offline")
+
+    monkeypatch.setattr(xts_alias.requests, "get", offline)
+    assert xts_alias.updates_needed() == []
+
+
+def test_update_check_can_be_turned_off(run, tmp_path):
+    add_checked(run, tmp_path, "echo moved")
+    (tmp_path / "update_check.json").unlink(missing_ok=True)
+    assert run("alias", "list")[2] == ""
+    assert not (tmp_path / "update_check.json").exists()
+
+
+def test_update_check_never_changes_exit_code(run, tmp_path, checking, monkeypatch):
+    add_checked(run, tmp_path, "echo moved")
+    (tmp_path / "update_check.json").unlink(missing_ok=True)
+    monkeypatch.setattr(xts_alias, "updates_needed", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    code, _, err = run("core", "run", "hi")
+    assert code in (0, None)
+    assert "boom" not in err
+
+
+def test_list_check_shows_alias_check_lines(run, tmp_path):
+    add_checked(run, tmp_path, "echo 'ut-raft has moved'")
+    code, out, _ = run("alias", "list", "--check")
+    assert code == 0
+    assert "ut-raft has moved" in out
+
+
+def test_check_command_runs_by_hand_too(run, tmp_path):
+    add_checked(run, tmp_path, "echo by-hand")
+    code, out, _ = run("core", "check")
+    assert "by-hand" in out

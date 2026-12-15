@@ -370,6 +370,7 @@ class XTS():
         args, remaining_args = parser.parse_known_args()
         args = vars(args)
         alias_name = args.get('alias_name')
+        xts_alias.update_notice()
         match alias_name:
             case 'alias':
                 alias_name_subparser = list(filter(lambda x: x.dest == 'alias_name',parser._actions))[0]

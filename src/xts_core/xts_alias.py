@@ -55,15 +55,25 @@ Remove:
 
 Refresh:
 - `xts alias refresh <name>` re-downloads or re-copies the file from its original source
+
+Update check:
+- Once a day, any xts command checks every alias: a file whose source has
+  changed, and anything the alias's own top-level `check` command prints
+  (for example skills it installed that have moved). It prints them on
+  stderr and never changes the command's output or exit code.
+  XTS_NO_UPDATE_CHECK=1 turns it off.
 """
 
 import hashlib
 import json
 import shutil
+import subprocess
 import sys
 import os
+import time
 from pathlib import Path
 import requests
+import yaml
 from urllib.parse import urlparse
 
 try:
@@ -78,6 +88,8 @@ except:
 
 CACHE_DIR = os.path.expanduser("~/.xts/cache")
 ALIAS_FILE = os.path.expanduser("~/.xts/aliases.json")
+CHECK_INTERVAL = 24 * 60 * 60
+CHECK_TIMEOUT = 30
 
 def _get_cached_path(alias_info) -> str:
     """
@@ -331,6 +343,91 @@ def list_aliases(check_urls: bool = False) -> None:
             state = ""
         mark = f" [bold]({state})[/bold]" if state else ""
         utils.info(f"[bold]{k}[/bold]{mark} [default]->[/default] {_get_source(v)}")
+        if check_urls:
+            for line in run_alias_check(v):
+                utils.info(f"  {line}")
+
+
+def run_alias_check(alias_info) -> list[str]:
+    """
+    Run an alias's own top-level `check` command.
+
+    An .xts file may define a top-level `check` command that prints one line
+    for each thing that needs updating and nothing when all is current. It
+    is an ordinary command, so `xts <alias> check` runs it by hand too.
+
+    Returns:
+        list[str]: The lines it printed; none when it has no check, or the
+        check failed, timed out or could not run (offline must stay quiet).
+    """
+    try:
+        with open(_get_cached_path(alias_info), encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+    except (OSError, yaml.YAMLError):
+        return []
+    section = data.get("check") if isinstance(data, dict) else None
+    command = section.get("command") if isinstance(section, dict) else None
+    if isinstance(command, list):
+        command = "\n".join(str(line) for line in command)
+    if not isinstance(command, str):
+        return []
+    try:
+        result = subprocess.run(["bash", "-c", command], capture_output=True, text=True,
+                                timeout=CHECK_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode != 0:
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def updates_needed() -> list[str]:
+    """Everything every alias says needs updating, one line each, naming the alias."""
+    lines = []
+    for name, info in sorted(load_aliases().items()):
+        if alias_state(info, check_url=True) == "changed":
+            lines.append(f"{name}: its file has changed. Run: xts alias refresh {name}")
+        lines.extend(f"{name}: {line}" for line in run_alias_check(info))
+    return lines
+
+
+def _check_file() -> str:
+    """When the update check last ran; beside the alias file, so it moves with it."""
+    return os.path.join(os.path.dirname(ALIAS_FILE), "update_check.json")
+
+
+def update_notice(now: float | None = None) -> None:
+    """
+    Once a day, print on stderr what the aliases say needs updating.
+
+    Never raises and never writes to stdout, so it cannot change a command's
+    output or exit code. XTS_NO_UPDATE_CHECK=1 turns it off.
+    """
+    if os.getenv("XTS_NO_UPDATE_CHECK") or os.getenv("_XTS_COMPLETE"):
+        return
+    now = time.time() if now is None else now
+    check_file = _check_file()
+    try:
+        with open(check_file, encoding="utf-8") as f:
+            last = json.load(f).get("time", 0)
+    except (OSError, ValueError, AttributeError):
+        last = 0
+    if now - last < CHECK_INTERVAL:
+        return
+    try:
+        # record the attempt first, so a slow or failing check runs once a day, not every command
+        os.makedirs(os.path.dirname(check_file), exist_ok=True)
+        with open(check_file, "w", encoding="utf-8") as f:
+            json.dump({"time": now}, f)
+        lines = updates_needed()
+    except Exception as e:  # the notice must never break the command it rides on
+        utils.debug(f"update check failed: {e}")
+        return
+    if lines:
+        print("xts: updates available (checked once a day; xts alias list --check shows them again):",
+              file=sys.stderr)
+        for line in lines:
+            print(f"  {line}", file=sys.stderr)
 
 
 def clean_aliases(assume_yes: bool = False) -> int:
@@ -524,7 +621,7 @@ def setup_alias_parser(parser:XTSArgumentParser):
                                         help='List all aliases, marking changed and missing files.')
     list_parser.add_argument('--check',
                              action='store_true',
-                             help='Also check aliases added from a URL.')
+                             help="Also check aliases added from a URL, and run each alias's check command.")
     clean_parser = subparsers.add_parser('clean', help='Remove aliases whose file is missing.')
     clean_parser.add_argument('--yes',
                               action='store_true',
