@@ -104,6 +104,8 @@ All XTS usage is now via **aliases**. You must add an alias for each .xts file (
 
 An alias cannot take the name of a built-in (`alias`, `create`, `demo`, `migrate`, `validate`). One stored by an earlier release is ignored with a warning; remove it with `xts alias remove <name>`.
 
+A file that is not valid YAML, or has no commands, is refused. `xts alias refresh` makes the same check and keeps the last working copy.
+
 ### Listing Aliases
 
 ```sh

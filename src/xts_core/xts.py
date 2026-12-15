@@ -146,7 +146,7 @@ class XTS():
                     self._xts_config = yaml.load(config_stream,SafeLoader)
             except PermissionError:
                 error(f'Could not read xts config: {config}')
-            except yaml.scanner.ScannerError as e:
+            except (yaml.YAMLError, UnicodeDecodeError, ValueError):
                 error(f'The xts file is incorrectly formatted: {config}')
             self._load_document(config)
         else:
