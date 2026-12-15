@@ -75,8 +75,29 @@ try:
 except:
     from xts_core.xts_arg_parser import XTSArgumentParser
 
+try:
+    from .xts_format import check_compatible_text
+except ImportError:
+    from xts_core.xts_format import check_compatible_text
+
 CACHE_DIR = os.path.expanduser("~/.xts/cache")
 ALIAS_FILE = os.path.expanduser("~/.xts/aliases.json")
+
+#: Names xts uses itself: its built-in commands, and the parser entry that
+#: stands for every alias. An alias with one of these could never be run.
+BUILTIN_NAMES = ("alias", "alias_name", "create", "demo", "migrate", "validate")
+
+
+def check_alias_name(name: str) -> None:
+    """Refuse an alias named after a built-in command.
+
+    Raises:
+        ValueError: The name is one xts uses itself.
+    """
+    if name in BUILTIN_NAMES:
+        raise ValueError(f'"{name}" is the name of an xts built-in, so it cannot be an alias. '
+                         'Choose another with --name <name>.')
+
 
 def _get_cached_path(alias_info) -> str:
     """
@@ -186,7 +207,9 @@ def fetch_url_to_cache(url):
     print(f"Fetching remote .xts config from: {url}")
     r = requests.get(url)
     r.raise_for_status()
-    
+    # Refuse a file this xts cannot run before it replaces the cached copy.
+    check_compatible_text(r.text, url)
+
     with open(cached_path, "w", encoding="utf-8") as f:
         f.write(r.text)
 
@@ -203,6 +226,8 @@ def cache_local_file_to_cache(src: Path) -> str:
     src = src.expanduser().resolve()
     if not src.is_file():
         raise FileNotFoundError(f"Local file not found: {src}")
+    # Refuse a file this xts cannot run before it replaces the cached copy.
+    check_compatible_text(src.read_text(encoding="utf-8", errors="replace"), str(src))
 
     cache_name = _cache_name_for_local_file(src)
     dst = Path(CACHE_DIR) / cache_name
@@ -259,7 +284,11 @@ def add_alias(name: str, cached_path: str, source: str) -> None:
         name (str): Alias name.
         cached_path (str): Local cached .xts path the alias points to.
         source (str): Original source (URL or file path) of the alias.
+
+    Raises:
+        ValueError: The name is one xts uses itself.
     """
+    check_alias_name(name)
     aliases = load_aliases()
     aliases[name] = {
         "cached_path": cached_path,
@@ -321,6 +350,43 @@ def resolve_alias_to_xts_path(alias_name: str) -> str | None:
     return _get_cached_path(alias_info)
 
 
+def _module_file(folder: Path, name: str | None) -> Path | None:
+    """Return the one .xts file a folder stands for, or None.
+
+    A repo keeps its file in its root or in an ``xts/`` folder. With a
+    name, ``<name>.xts`` there is the file; otherwise a folder holding
+    exactly one .xts file stands for it. Several unrelated files return
+    None, and each is added as ``<prefix>/<file>``.
+    """
+    places = (folder, folder / "xts")
+    if name:
+        for place in places:
+            candidate = place / f"{name}.xts"
+            if candidate.is_file():
+                return candidate
+    for place in places:
+        found = sorted(place.glob("*.xts"))
+        if found:
+            return found[0] if len(found) == 1 else None
+    return None
+
+
+def resolve_alias_source_dir(alias_name: str) -> str | None:
+    """Return the folder of the local file an alias was added from.
+
+    None when the alias came from a URL or its source file is gone.
+    Commands get it as ``XTS_FILE_DIR`` so they can use files that sit
+    beside their .xts file.
+    """
+    alias_info = load_aliases().get(alias_name)
+    if alias_info is None:
+        return None
+    source = _get_source(alias_info)
+    if _is_url(source) or not os.path.isfile(source) or source == _get_cached_path(alias_info):
+        return None
+    return os.path.dirname(os.path.abspath(source))
+
+
 def add_alias_from_input(input_value: str, name: str | None) -> list[tuple[str, str]]:
     """
     Add alias(es) from a URL, file path, or directory.
@@ -332,8 +398,9 @@ def add_alias_from_input(input_value: str, name: str | None) -> list[tuple[str, 
 
     # URL case
     if _is_url(input_value):
-        cached = fetch_url_to_cache(input_value)
         alias_name = name or _default_name_from_url(input_value)
+        check_alias_name(alias_name)
+        cached = fetch_url_to_cache(input_value)
         add_alias(alias_name, cached, input_value)  # source is the URL
         added.append((alias_name, cached))
         return added
@@ -343,6 +410,7 @@ def add_alias_from_input(input_value: str, name: str | None) -> list[tuple[str, 
     # File case
     if p.is_file():
         alias_name = name or _default_name_from_file(p)
+        check_alias_name(alias_name)
         cached = cache_local_file_to_cache(p)
         source = str(p.resolve())  # source is the resolved file path
         add_alias(alias_name, cached, source)
@@ -351,11 +419,26 @@ def add_alias_from_input(input_value: str, name: str | None) -> list[tuple[str, 
 
     # Directory case
     if p.is_dir():
-        xts_files = sorted(p.glob("*.xts"))
-        if not xts_files:
-            raise FileNotFoundError(f"No .xts files found in directory: {p}")
+        single = _module_file(p, name)
+        if single is not None:
+            alias_name = name or _default_name_from_file(single)
+            check_alias_name(alias_name)
+            check_compatible_text(single.read_text(encoding="utf-8", errors="replace"), str(single.resolve()))
+            cached = cache_local_file_to_cache(single)
+            add_alias(alias_name, cached, str(single.resolve()))
+            added.append((alias_name, cached))
+            return added
 
-        prefix = name or p.name
+        xts_files = sorted(p.glob("*.xts")) or sorted((p / "xts").glob("*.xts"))
+        if not xts_files:
+            raise FileNotFoundError(f"No .xts files found in directory: {p} (or its xts/ folder)")
+
+        # Path('.').name is empty, so name the folder from its full path.
+        prefix = name or p.resolve().name
+
+        # Check every file first, so a refused file adds none of them.
+        for f in xts_files:
+            check_compatible_text(f.read_text(encoding="utf-8", errors="replace"), str(f.resolve()))
 
         for f in xts_files:
             base = _default_name_from_file(f)
@@ -443,6 +526,11 @@ def setup_alias_parser(parser:XTSArgumentParser):
                              metavar='URI',
                              default=None,
                              help='URI of xts file to add.')
+    add_parser.add_argument('source',
+                             nargs='?',
+                             metavar='SOURCE',
+                             help='With two arguments, the first is the alias name '
+                                  'and this is the file, folder or URL (xts 2.0 form).')
     add_parser.add_argument('--name',
                               action='store',
                               help='Name to use for alias')
@@ -457,9 +545,12 @@ def run_alias_builtin(alias_parser) -> int:
       xts alias remove <name>
       xts alias refresh <name>
       xts alias add <path|url|dir> [--name <name>]
+      xts alias add <name> <path|url|dir>
 
     Notes:
-    - For directories, all *.xts files are added.
+    - A directory holding one .xts file (in it or its xts/ folder), or
+      <name>.xts there, adds that file as <name>; otherwise every *.xts
+      file is added as <prefix>/<file>.
     """
     if len(sys.argv) < 3:
         alias_parser.print_help()
@@ -495,6 +586,10 @@ def run_alias_builtin(alias_parser) -> int:
             if not input_value:
                 alias_parser.print_help()
                 return 2
+            if args_dict.get('source'):
+                if args_dict.get('name'):
+                    alias_parser.error('give the name once: "add <name> <source>" or "add <source> --name <name>"')
+                args_dict['name'], input_value = input_value, args_dict['source']
 
             try:
                 added = add_alias_from_input(input_value, args_dict.get('name',None))
