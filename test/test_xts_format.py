@@ -817,6 +817,20 @@ def test_commands_named_credentials_stay_commands(text, commands):
     assert list(xts_format.load_document(yaml.safe_load(text)).commands) == commands
 
 
+def test_non_string_credential_keys_are_a_format_error(tmp_path, capsys):
+    path = write(tmp_path, 'credentials: {TOKEN: {1: env, 2.5: x, zz: y}}\nrun:\n  hi:\n    command: echo\n')
+    assert validate(path) == 1
+    assert 'unknown key(s) 1, 2.5, zz' in capsys.readouterr().out
+
+
+def test_non_string_credential_keys_do_not_stop_other_commands(tmp_path, monkeypatch, aliases, capfd):
+    monkeypatch.chdir(tmp_path)
+    path = write(tmp_path, 'a:\n  credentials: {TOKEN: {1: env}}\n  hi:\n    command: touch ran\n'
+                           'b:\n  ok:\n    command: echo fine\n')
+    assert run_alias(monkeypatch, aliases, path, ['b', 'ok']) == 0
+    assert 'fine' in capfd.readouterr().out
+    assert run_xts(monkeypatch, ['t', 'a', 'hi']) == 1
+    assert not (tmp_path / 'ran').exists()
 
 
 @pytest.mark.parametrize('creds', [

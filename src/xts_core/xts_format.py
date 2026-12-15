@@ -576,7 +576,7 @@ def _check_credentials(value, where: str) -> dict:
         if not isinstance(spec, dict):
             raise XtsFormatError(
                 f'Invalid credential "{name}" at "{where}": expected a map such as {{from: env}}')
-        unknown = sorted(set(spec) - set(CREDENTIAL_KEYS))
+        unknown = sorted(str(key) for key in set(spec) - set(CREDENTIAL_KEYS))
         if unknown:
             raise XtsFormatError(
                 f'Invalid credential "{name}" at "{where}": unknown key(s) {", ".join(unknown)}')
