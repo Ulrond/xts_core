@@ -102,6 +102,8 @@ All XTS usage is now via **aliases**. You must add an alias for each .xts file (
   # aliases will be named as prefix/filename
   ```
 
+An alias cannot take the name of a built-in (`alias`, `create`, `demo`, `migrate`, `validate`). One stored by an earlier release is ignored with a warning; remove it with `xts alias remove <name>`.
+
 ### Listing Aliases
 
 ```sh

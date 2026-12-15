@@ -83,6 +83,22 @@ except ImportError:
 CACHE_DIR = os.path.expanduser("~/.xts/cache")
 ALIAS_FILE = os.path.expanduser("~/.xts/aliases.json")
 
+#: Names xts uses itself: its built-in commands, and the parser entry that
+#: stands for every alias. An alias with one of these could never be run.
+BUILTIN_NAMES = ("alias", "alias_name", "create", "demo", "migrate", "validate")
+
+
+def check_alias_name(name: str) -> None:
+    """Refuse an alias named after a built-in command.
+
+    Raises:
+        ValueError: The name is one xts uses itself.
+    """
+    if name in BUILTIN_NAMES:
+        raise ValueError(f'"{name}" is the name of an xts built-in, so it cannot be an alias. '
+                         'Choose another with --name <name>.')
+
+
 def _get_cached_path(alias_info) -> str:
     """
     Extract cached path from alias info, handling both old and new formats.
@@ -268,7 +284,11 @@ def add_alias(name: str, cached_path: str, source: str) -> None:
         name (str): Alias name.
         cached_path (str): Local cached .xts path the alias points to.
         source (str): Original source (URL or file path) of the alias.
+
+    Raises:
+        ValueError: The name is one xts uses itself.
     """
+    check_alias_name(name)
     aliases = load_aliases()
     aliases[name] = {
         "cached_path": cached_path,
@@ -378,8 +398,9 @@ def add_alias_from_input(input_value: str, name: str | None) -> list[tuple[str, 
 
     # URL case
     if _is_url(input_value):
-        cached = fetch_url_to_cache(input_value)
         alias_name = name or _default_name_from_url(input_value)
+        check_alias_name(alias_name)
+        cached = fetch_url_to_cache(input_value)
         add_alias(alias_name, cached, input_value)  # source is the URL
         added.append((alias_name, cached))
         return added
@@ -389,6 +410,7 @@ def add_alias_from_input(input_value: str, name: str | None) -> list[tuple[str, 
     # File case
     if p.is_file():
         alias_name = name or _default_name_from_file(p)
+        check_alias_name(alias_name)
         cached = cache_local_file_to_cache(p)
         source = str(p.resolve())  # source is the resolved file path
         add_alias(alias_name, cached, source)
@@ -400,6 +422,7 @@ def add_alias_from_input(input_value: str, name: str | None) -> list[tuple[str, 
         single = _module_file(p, name)
         if single is not None:
             alias_name = name or _default_name_from_file(single)
+            check_alias_name(alias_name)
             check_compatible_text(single.read_text(encoding="utf-8", errors="replace"), str(single.resolve()))
             cached = cache_local_file_to_cache(single)
             add_alias(alias_name, cached, str(single.resolve()))

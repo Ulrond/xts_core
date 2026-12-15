@@ -21,12 +21,13 @@
 #* ******************************************************************************
 """Adding a repo folder as one alias, and XTS_FILE_DIR for its commands."""
 
+import json
 import os
 import sys
 
 import pytest
 
-from xts_core import xts_alias
+from xts_core import create, xts_alias
 from xts_core.xts import XTS
 
 PRINT_DIR = 'run:\n  where:\n    command: echo "dir=$XTS_FILE_DIR"\n'
@@ -123,3 +124,54 @@ def test_a_url_alias_gets_no_file_dir(tmp_path, monkeypatch, aliases):
     monkeypatch.setenv('XTS_FILE_DIR', '/stale')
     run_xts(monkeypatch, ['remote', 'run', 'where'])
     assert 'XTS_FILE_DIR' not in os.environ
+
+
+BUILTINS = ['alias', 'alias_name', 'create', 'demo', 'migrate', 'validate']
+
+
+@pytest.mark.parametrize('name', BUILTINS)
+def test_an_alias_named_after_a_builtin_is_refused(tmp_path, monkeypatch, aliases, capsys, name):
+    folder = repo(tmp_path, {f'{name}.xts': PRINT_DIR})
+    source = str(folder / f'{name}.xts')
+    for argv in ([source], [str(folder)], [source, '--name', name], [name, source]):
+        assert run_xts(monkeypatch, ['alias', 'add'] + argv) == 2
+        assert f'"{name}"' in capsys.readouterr().err
+    assert xts_alias.load_aliases() == {}
+    assert list(aliases.glob('*.xts')) == []
+
+
+def test_a_builtin_name_is_refused_for_a_url_before_fetching(monkeypatch, aliases):
+    monkeypatch.setattr(xts_alias.requests, 'get', lambda url: pytest.fail('fetched'))
+    with pytest.raises(ValueError, match='"demo"'):
+        xts_alias.add_alias_from_input('http://example.invalid/demo.xts', None)
+
+
+def test_builtin_names_match_the_parser(monkeypatch, aliases):
+    parser = XTS()._setup_first_parser()
+    subparsers, = (a for a in parser._actions if a.dest == 'alias_name')
+    assert set(subparsers.choices) | {'alias_name'} == set(xts_alias.BUILTIN_NAMES)
+
+
+@pytest.mark.parametrize('name', BUILTINS)
+def test_a_stored_alias_named_after_a_builtin_is_skipped_and_removable(tmp_path, monkeypatch, aliases, capfd, name):
+    folder = repo(tmp_path, {'ut.xts': PRINT_DIR})
+    xts_alias.add_alias_from_input(str(folder), 'ut')
+    stored = xts_alias.load_aliases()
+    stored[name] = stored['ut']
+    (aliases / 'aliases.json').write_text(json.dumps(stored))
+    assert run_xts(monkeypatch, ['ut', 'run', 'where']) == 0
+    out, err = capfd.readouterr()
+    assert f'dir={folder}' in out
+    assert f'"{name}"' in err and f'xts alias remove {name}' in ' '.join(err.split())
+    assert run_xts(monkeypatch, ['alias', 'remove', name]) == 0
+    assert list(xts_alias.load_aliases()) == ['ut']
+
+
+def test_create_wizard_reports_a_refused_alias_name(tmp_path, monkeypatch, aliases, capsys):
+    answers = iter(['run', 'hello', 'Say hello', 'echo hello', 'demo'])
+    confirms = iter([False, True])
+    monkeypatch.setattr(create.Prompt, 'ask', lambda *args, **kwargs: next(answers))
+    monkeypatch.setattr(create.Confirm, 'ask', lambda *args, **kwargs: next(confirms))
+    assert create.run_create(str(tmp_path / 'demo.xts')) == 1
+    assert 'Alias not added' in capsys.readouterr().out
+    assert (tmp_path / 'demo.xts').exists() and xts_alias.load_aliases() == {}

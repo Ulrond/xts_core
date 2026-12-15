@@ -229,7 +229,13 @@ class XTS():
             help='Run commands marked destructive without asking.')
         first_arg_subparsers = first_arg_parser.add_subparsers(dest='alias_name',
                                                                metavar='')
-        known_aliases = sorted(list(xts_alias.load_aliases()))
+        known_aliases = []
+        for name in sorted(xts_alias.load_aliases()):
+            if name not in xts_alias.BUILTIN_NAMES:
+                known_aliases.append(name)
+            elif not os.getenv('_XTS_COMPLETE'):
+                warning(f'Alias "{name}" has the name of an xts built-in and is ignored. '
+                        f'Remove it with: xts alias remove {name}', stderr=True)
         if len(known_aliases) >= 1:
             first_arg_subparsers.add_parser('alias_name',
                                             aliases=known_aliases,
