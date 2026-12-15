@@ -93,6 +93,17 @@
       "else": {
         "$ref": "#/$defs/commandValue"
       }
+    },
+    "sources": {
+      "if": {
+        "$ref": "#/$defs/containsCommand"
+      },
+      "then": {
+        "$ref": "#/$defs/node"
+      },
+      "else": {
+        "$ref": "#/$defs/sources"
+      }
     }
   },
   "additionalProperties": {
@@ -504,6 +515,14 @@
           }
         }
       }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^https?://"
+      },
+      "description": "URLs this file depends on; xts fingerprints them and reports a change once a day."
     }
   }
 }

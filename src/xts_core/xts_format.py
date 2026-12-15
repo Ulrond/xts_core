@@ -80,10 +80,11 @@ KEYS_SINCE = {
     'exports': XTS1_EXTENSIONS_SINCE,
     'inputs': XTS1_EXTENSIONS_SINCE,
     'timeout': XTS1_EXTENSIONS_SINCE,
+    'sources': XTS1_EXTENSIONS_SINCE,
 }
 
 #: Keys only meaningful at the top of a file.
-ROOT_KEYS = ('schema', 'requires')
+ROOT_KEYS = ('schema', 'requires', 'sources')
 #: Keys xts owns on a group (and on the file itself, the root group).
 GROUP_KEYS = ('description', 'safety', 'credentials', 'env', 'env_file')
 #: Keys xts owns on a command.
@@ -646,6 +647,14 @@ def _check_requires(value, where: str) -> dict:
     return value
 
 
+def _check_sources(value, where: str) -> list:
+    """`sources:` lists the URLs a file depends on, for the alias update check."""
+    if not (isinstance(value, list)
+            and all(isinstance(url, str) and url.startswith(('http://', 'https://')) for url in value)):
+        raise XtsFormatError(f'Invalid sources at "{where}": expected a list of URLs')
+    return value
+
+
 def _check_list_value(value, where: str) -> None:
     """Commands cannot be defined inside a list (unchanged from 2.0.0)."""
     if any(isinstance(item, dict) and 'command' in item for item in value):
@@ -748,6 +757,8 @@ def _load_v1(data: dict, source: str, declared: bool, check_shell: bool = True,
                 check(parse_schema_field, value)
             elif is_root and key == 'requires':
                 requires.update(check(_check_requires, value, child_where, default={}))
+            elif is_root and key == 'sources':
+                group.metadata[key] = check(_check_sources, value, child_where, default=[])
             elif is_root and key == 'command':
                 # 2.0.0 checked a top-level command too, though it never runs.
                 check(validate_command_value, value, child_where, check_shell)

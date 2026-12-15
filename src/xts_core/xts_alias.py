@@ -25,7 +25,8 @@
 Alias management for XTS.
 
 Commands:
-  xts alias list
+  xts alias list [--check]
+  xts alias clean [--yes]
   xts alias <path|url|dir> [--name <name>]
   xts alias add <path|url|dir> [--name <name>]
   xts alias remove <name>
@@ -54,15 +55,27 @@ Remove:
 
 Refresh:
 - `xts alias refresh <name>` re-downloads or re-copies the file from its original source
+
+Update check:
+- Once a day, any xts command checks every alias: a file whose source has
+  changed, any URL it lists under `sources:` (and, for an .xts URL, that
+  file's own sources) whose content differs from when the alias was added
+  or refreshed, and anything the alias's own top-level `check` command prints
+  (for example skills it installed that have moved). It prints them on
+  stderr and never changes the command's output or exit code.
+  XTS_NO_UPDATE_CHECK=1 turns it off.
 """
 
 import hashlib
 import json
 import shutil
+import subprocess
 import sys
 import os
+import time
 from pathlib import Path
 import requests
+import yaml
 from urllib.parse import urlparse
 
 import yaml
@@ -88,6 +101,9 @@ except ImportError:
 
 CACHE_DIR = os.path.expanduser("~/.xts/cache")
 ALIAS_FILE = os.path.expanduser("~/.xts/aliases.json")
+CHECK_INTERVAL = 24 * 60 * 60
+CHECK_TIMEOUT = 30
+MAX_SOURCE_DEPTH = 5
 
 #: Names xts uses itself: its built-in commands, and the parser entry that
 #: stands for every alias. An alias with one of these could never be run.
@@ -378,32 +394,293 @@ def add_alias(name: str, cached_path: str, source: str) -> None:
         "cached_path": cached_path,
         "source": source
     }
+    try:
+        with open(cached_path, encoding="utf-8") as f:
+            sources = snapshot_sources(f.read())
+    except OSError:
+        sources = {}
+    if sources:
+        aliases[name]["sources"] = sources
     save_aliases(aliases)
 
 
-def list_aliases() -> None:
+def _declared_sources(xts_text: str) -> list[str]:
+    """The URLs an .xts file lists under its top-level `sources:`."""
+    try:
+        data = yaml.safe_load(xts_text)
+    except yaml.YAMLError:
+        return []
+    declared = data.get("sources") if isinstance(data, dict) else None
+    if not isinstance(declared, list):
+        return []
+    return [url for url in declared if isinstance(url, str) and _is_url(url)]
+
+
+def snapshot_sources(xts_text: str) -> dict:
+    """
+    Hash every URL an .xts file declares under `sources:`.
+
+    A source that is itself an .xts file is followed into its own
+    `sources:`, so the whole tree is covered; each URL is fetched once,
+    and the walk stops MAX_SOURCE_DEPTH files deep.
+
+    Returns:
+        dict: {url: sha256 of its content, or None when it can't be reached}.
+    """
+    found = {}
+    pending = [(url, 1) for url in _declared_sources(xts_text)]
+    while pending:
+        url, depth = pending.pop(0)
+        if url in found:
+            continue
+        try:
+            response = requests.get(url, timeout=10)
+            response.raise_for_status()
+        except requests.RequestException:
+            found[url] = None
+            continue
+        found[url] = hashlib.sha256(response.content).hexdigest()
+        if depth < MAX_SOURCE_DEPTH and urlparse(url).path.endswith(".xts"):
+            text = response.content.decode("utf-8", "replace")
+            pending.extend((child, depth + 1) for child in _declared_sources(text))
+    return found
+
+
+def sources_state(alias_info) -> dict:
+    """
+    Compare an alias's sources now with when it was added or refreshed.
+
+    Returns:
+        dict: {url: 'changed', 'new' or 'unreachable'} for each source that
+        is not as recorded; an unreachable one is never counted as current.
+    """
+    recorded = alias_info.get("sources", {}) if isinstance(alias_info, dict) else {}
+    try:
+        with open(_get_cached_path(alias_info), encoding="utf-8") as f:
+            current = snapshot_sources(f.read())
+    except OSError:
+        return {}
+    states = {}
+    for url, digest in current.items():
+        if digest is None:
+            states[url] = "unreachable"
+        elif url not in recorded:
+            states[url] = "new"
+        elif recorded[url] != digest:
+            states[url] = "changed"
+    return states
+
+
+def alias_state(alias_info, check_url: bool = False) -> str:
+    """
+    Compare an alias's cached copy with its source.
+
+    Args:
+        alias_info: The alias's entry from load_aliases().
+        check_url (bool): Download a URL source to compare it.
+
+    Returns:
+        str: 'up to date', 'changed', 'missing', 'unreadable', 'unreachable',
+             or '' when there is nothing to compare.
+    """
+    source, cached = _get_source(alias_info), Path(_get_cached_path(alias_info))
+    if source == str(cached):
+        return "" if _readable(cached) == "ok" else _readable(cached)  # source unknown
+    cached_state = _readable(cached)
+    if cached_state != "ok":
+        return cached_state
+    if not _is_url(source):
+        try:
+            same = Path(source).read_bytes() == cached.read_bytes()
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+            return "missing"
+        except OSError:
+            return "unreadable"  # it may come back, so clean must not remove it
+        return "up to date" if same else "changed"
+    if not check_url:
+        return ""
+    try:
+        response = requests.get(source, timeout=10)
+        response.raise_for_status()
+    except requests.RequestException:
+        return "unreachable"
+    try:
+        same = response.text.encode("utf-8") == cached.read_bytes()
+    except OSError:
+        return "unreadable"
+    return "up to date" if same else "changed"
+
+
+def _readable(path: Path) -> str:
+    """Return 'ok', 'missing' or 'unreadable' for a cached copy."""
+    try:
+        with open(path, "rb"):
+            return "ok"
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        return "missing"
+    except OSError:
+        return "unreadable"
+
+
+def list_aliases(check_urls: bool = False) -> None:
+    """Print every alias and its source, marking the ones that need attention."""
     aliases = load_aliases()
     if not aliases:
         utils.warning('No aliases added')
     for k, v in sorted(aliases.items()):
-        source = _get_source(v)
-        utils.info(f"[bold]{k}[/bold] [default]->[/default] {source}")
+        state = alias_state(v, check_urls)
+        if state == "up to date" and not check_urls:
+            state = ""
+        mark = f" [bold]({state})[/bold]" if state else ""
+        utils.info(f"[bold]{k}[/bold]{mark} [default]->[/default] {_get_source(v)}")
+        if check_urls:
+            for url, source_state in sources_state(v).items():
+                utils.info(f"  {url} ({source_state})")
+            for line in run_alias_check(v):
+                utils.info(f"  {line}")
 
 
-def remove_alias(name: str) -> bool:
+def run_alias_check(alias_info) -> list[str]:
+    """
+    Run an alias's own top-level `check` command.
+
+    An .xts file may define a top-level `check` command that prints one line
+    for each thing that needs updating and nothing when all is current. It
+    is an ordinary command, so `xts <alias> check` runs it by hand too.
+
+    Returns:
+        list[str]: The lines it printed; none when it has no check, or the
+        check failed, timed out or could not run (offline must stay quiet).
+    """
+    try:
+        with open(_get_cached_path(alias_info), encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+    except (OSError, yaml.YAMLError):
+        return []
+    section = data.get("check") if isinstance(data, dict) else None
+    command = section.get("command") if isinstance(section, dict) else None
+    if isinstance(command, list):
+        command = "\n".join(str(line) for line in command)
+    if not isinstance(command, str):
+        return []
+    try:
+        result = subprocess.run(["bash", "-c", command], capture_output=True, text=True,
+                                timeout=CHECK_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode != 0:
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def updates_needed() -> list[str]:
+    """Everything every alias says needs updating, one line each, naming the alias."""
+    lines = []
+    for name, info in sorted(load_aliases().items()):
+        if alias_state(info, check_url=True) == "changed":
+            lines.append(f"{name}: its file has changed. Run: xts alias refresh {name}")
+        for url, state in sources_state(info).items():
+            if state != "unreachable":  # offline must stay quiet
+                lines.append(f"{name}: {url} has {'changed' if state == 'changed' else 'been added'}. "
+                             f"Run: xts alias refresh {name}")
+        lines.extend(f"{name}: {line}" for line in run_alias_check(info))
+    return lines
+
+
+def _update_check_path() -> str:
+    """When the update check last ran; beside the alias file, so it moves with it."""
+    return os.path.join(os.path.dirname(ALIAS_FILE), "update_check.json")
+
+
+def update_notice(now: float | None = None) -> None:
+    """
+    Once a day, print on stderr what the aliases say needs updating.
+
+    Never raises and never writes to stdout, so it cannot change a command's
+    output or exit code. XTS_NO_UPDATE_CHECK=1 turns it off.
+    """
+    if os.getenv("XTS_NO_UPDATE_CHECK") or os.getenv("_XTS_COMPLETE"):
+        return
+    now = time.time() if now is None else now
+    check_file = _update_check_path()
+    try:
+        with open(check_file, encoding="utf-8") as f:
+            last = json.load(f).get("time", 0)
+    except (OSError, ValueError, AttributeError):
+        last = 0
+    if now - last < CHECK_INTERVAL:
+        return
+    try:
+        # record the attempt first, so a slow or failing check runs once a day, not every command
+        os.makedirs(os.path.dirname(check_file), exist_ok=True)
+        with open(check_file, "w", encoding="utf-8") as f:
+            json.dump({"time": now}, f)
+        lines = updates_needed()
+    except Exception as e:  # the notice must never break the command it rides on
+        utils.debug(f"update check failed: {e}")
+        return
+    if lines:
+        print("xts: updates available (checked once a day; xts alias list --check shows them again):",
+              file=sys.stderr)
+        for line in lines:
+            print(f"  {line}", file=sys.stderr)
+
+
+def clean_aliases(assume_yes: bool = False) -> int:
+    """
+    Remove the aliases whose local source or cached file is missing.
+
+    Returns:
+        int: 0 when nothing is left to clean, 1 when the user said no.
+    """
+    missing = {name: info for name, info in sorted(load_aliases().items())
+               if alias_state(info) == "missing"}
+    if not missing:
+        print("No aliases to clean")
+        return 0
+    print("These aliases have a missing file:")
+    for name, info in missing.items():
+        print(f"  {name} -> {_get_source(info)}")
+    if not assume_yes:
+        try:
+            answer = input("Remove them? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Nothing removed. Use --yes to remove them without asking.")
+            return 1
+    # Only what was shown, and only if it is still as shown: the file may
+    # have come back, or the name been added again, while xts waited.
+    current = load_aliases()
+    for name, info in missing.items():
+        if (current.get(name) == info and alias_state(info) == "missing"
+                and remove_alias(name, expected=info)):
+            print(f"Removed alias: {name}")
+    return 0
+
+
+def remove_alias(name: str, expected=None) -> bool:
     """
     Remove an alias if it exists.
+
+    Args:
+        name (str): The alias to remove.
+        expected: When given, remove it only if its entry is still this one.
     """
     aliases = load_aliases()
 
-    if name not in aliases:
+    if name not in aliases or (expected is not None and aliases[name] != expected):
         return False
     
     alias_info = aliases[name]
     cached_path = _get_cached_path(alias_info)
     del aliases[name] 
     save_aliases(aliases)
-    
+
+    # two names for the same file share one cached copy
+    if any(_get_cached_path(other) == cached_path for other in aliases.values()):
+        return True
+
     # remove cached file if it's inside ~/.xts/cache
     try:
         cache_root = Path(CACHE_DIR).expanduser().resolve()
@@ -595,7 +872,14 @@ def refresh_alias(alias_name: str) -> tuple[str, str]:
 def setup_alias_parser(parser:XTSArgumentParser):
     subparsers = parser.add_subparsers(dest='alias_action')
     list_parser = subparsers.add_parser('list',
-                                        help='List all aliases.')
+                                        help='List all aliases, marking changed and missing files.')
+    list_parser.add_argument('--check',
+                             action='store_true',
+                             help="Also check aliases added from a URL, and run each alias's check command.")
+    clean_parser = subparsers.add_parser('clean', help='Remove aliases whose file is missing.')
+    clean_parser.add_argument('--yes',
+                              action='store_true',
+                              help='Remove them without asking.')
     remove_parser = subparsers.add_parser('remove', aliases=['rm'], help='Remove an alias.')
     remove_parser.add_argument('alias',
                                 action='store',
@@ -628,7 +912,8 @@ def run_alias_builtin(alias_parser) -> int:
     Built-in alias CLI.
 
     Supported:
-      xts alias list
+      xts alias list [--check]
+      xts alias clean [--yes]
       xts alias help
       xts alias remove <name>
       xts alias refresh <name>
@@ -647,8 +932,11 @@ def run_alias_builtin(alias_parser) -> int:
     action = args_dict.get('alias_action')
     match action:
         case 'list':
-            list_aliases()
+            list_aliases(args_dict.get('check', False))
             return 0
+
+        case 'clean':
+            return clean_aliases(args_dict.get('yes', False))
     
         case'remove'|'rm':
             if remove_alias(args_dict.get('alias')):
