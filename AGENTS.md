@@ -67,7 +67,7 @@ Run an alias with `xts <alias> <group> <command>`. See [examples/hello_world.xts
 
 ## Keep xts_core generic
 
-xts_core stays generic. Testing features belong in the frameworks (`xts ut-core`, `xts raft`, `xts allocator`), and new core commands go in `core.xts` ([#87 Ship a default core.xts](https://github.com/rdkcentral/xts_core/issues/87)).
+xts_core stays generic. Testing features belong in the frameworks (`xts ut`, `xts raft`, `xts allocator`), and new core commands go in `core.xts` ([#87 Ship a default core.xts](https://github.com/rdkcentral/xts_core/issues/87)).
 
 ## Branches and issues
 

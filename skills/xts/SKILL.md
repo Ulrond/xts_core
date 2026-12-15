@@ -56,7 +56,7 @@ Run suites as separate processes, outside your own turn, each with its own run d
 
 ## Frameworks
 
-Check the aliases in `xts --help` for the `xts ut-core`, `xts raft` and `xts allocator` namespaces. Where one is present, use that framework's skill for how to write and run its tests, rather than guessing.
+Check the aliases in `xts --help` for the `xts ut`, `xts raft` and `xts allocator` namespaces. Where one is present, use that framework's skill for how to write and run its tests, rather than guessing.
 
 ## Writing a test.xts
 
