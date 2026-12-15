@@ -389,6 +389,36 @@ def test_migrated_golden_files_run_the_same(path):
     assert not after.is_legacy
 
 
+BODY = 'run:\n  hi:\n    command: echo hi\n'
+
+
+@pytest.mark.parametrize('text, expected', [
+    ('---\n' + BODY, '---\nschema: xts/1\n\n' + BODY),
+    ('---\n# licence\n\n' + BODY, '---\n# licence\n\nschema: xts/1\n\n' + BODY),
+    ('# licence\n---\n# about run\n' + BODY, '# licence\n---\nschema: xts/1\n\n# about run\n' + BODY),
+    ('%YAML 1.1\n---\n' + BODY, '%YAML 1.1\n---\nschema: xts/1\n\n' + BODY),
+    ('--- # marker\n' + BODY + '...\n', '--- # marker\nschema: xts/1\n\n' + BODY + '...\n'),
+    ('  a:\n    command: echo\n', '  schema: xts/1\n\n  a:\n    command: echo\n'),
+])
+def test_migrate_inserts_inside_the_document(tmp_path, capsys, text, expected):
+    path = write(tmp_path, text)
+    assert run_migrate([str(path), '--yes']) == 0
+    assert path.read_text() == expected
+    assert yaml.safe_load(expected) == {'schema': 'xts/1', **yaml.safe_load(text)}
+
+
+@pytest.mark.parametrize('text', [
+    '{run: {hi: {command: echo}}}\n',
+    '--- {run: {hi: {command: echo}}}\n',
+    'schema:\n  show:\n    command: echo\n',
+])
+def test_migrate_leaves_a_file_it_cannot_rewrite(tmp_path, capsys, text):
+    path = write(tmp_path, text)
+    assert run_migrate([str(path), '--yes']) == 1
+    assert 'schema: xts/1' in capsys.readouterr().out
+    assert path.read_text() == text
+
+
 def test_migrate_dry_run_shows_diff_and_writes_nothing(tmp_path, capsys):
     path = write(tmp_path, LEGACY)
     assert run_migrate([str(path), '--dry-run']) == 0

@@ -48,26 +48,62 @@ except ImportError:
     from xts_core.xts_arg_parser import XTSArgumentParser
 
 
+def _document_start(text: str) -> tuple[int, int]:
+    """Where the document's keys may start, and their indent.
+
+    Returns:
+        tuple: (line after the ``---`` marker, or 0 without one; column of
+        the first key)
+    """
+    line = 0
+    for event in yaml.parse(text, SafeLoader):
+        if isinstance(event, yaml.DocumentStartEvent) and event.explicit:
+            line = next(token.start_mark.line for token in yaml.scan(text, SafeLoader)
+                        if isinstance(token, yaml.DocumentStartToken)) + 1
+        elif isinstance(event, yaml.MappingStartEvent):
+            return line, event.start_mark.column
+    return line, 0
+
+
 def _declare_schema(text: str, major: int) -> str:
     """Insert ``schema: xts/<major>`` after the file's header comment.
 
     The header is the comment block at the very top (the licence). Comments
     after it belong to the keys below them, so the line goes before those.
+    The line always goes after a ``---`` marker and any YAML directives.
+
+    Raises:
+        xts_format.XtsFormatError: The line cannot be added without
+        changing what the file says, e.g. the file is one ``{...}`` map.
     """
     lines = text.splitlines(keepends=True)
     if lines and not lines[-1].endswith('\n'):
         lines[-1] += '\n'
-    index = 0
-    while index < len(lines) and lines[index].lstrip().startswith('#'):
-        index += 1
-    while index < len(lines) and not lines[index].strip():
-        index += 1
-    insert = [f'schema: {xts_format.SCHEMA_PREFIX}{major}\n']
-    if index > 0 and lines[index - 1].strip():
+    start, indent = _document_start(text)
+    index = start
+    if not any(line.lstrip().startswith('#') for line in lines[:max(start - 1, 0)]):
+        while index < len(lines) and lines[index].lstrip().startswith('#'):
+            index += 1
+        while index < len(lines) and not lines[index].strip():
+            index += 1
+    schema = f'{xts_format.SCHEMA_PREFIX}{major}'
+    insert = [f'{" " * indent}schema: {schema}\n']
+    if index > start and lines[index - 1].strip():
         insert.insert(0, '\n')
     if index < len(lines):
         insert.append('\n')
-    return ''.join(lines[:index] + insert + lines[index:])
+    new_text = ''.join(lines[:index] + insert + lines[index:])
+
+    data = yaml.load(text, SafeLoader)
+    try:
+        unchanged = 'schema' not in data and yaml.load(new_text, SafeLoader) == {**data, 'schema': schema}
+    except yaml.YAMLError:
+        unchanged = False
+    if not unchanged:
+        raise xts_format.XtsFormatError(
+            f'Cannot add "schema: {schema}" to this file without breaking it. Write its top-level '
+            'keys one per line, with no command or group named "schema", and try again.')
+    return new_text
 
 
 #: Steps from major N to N+1. Empty while xts/1 is the newest schema.
@@ -103,6 +139,8 @@ def migrate_text(text: str) -> tuple[str, int, bool, int]:
         current += 1
     if not declared:
         new_text = _declare_schema(new_text, current)
+    # Read the result back, so a file is never replaced by one xts refuses.
+    xts_format.load_document(yaml.load(new_text, SafeLoader), check_requires=False)
     return new_text, major, declared, current
 
 
