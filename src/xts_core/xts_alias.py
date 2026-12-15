@@ -360,19 +360,23 @@ def clean_aliases(assume_yes: bool = False) -> int:
     # have come back, or the name been added again, while xts waited.
     current = load_aliases()
     for name, info in missing.items():
-        if current.get(name) == info and alias_state(info) == "missing":
-            remove_alias(name)
+        if (current.get(name) == info and alias_state(info) == "missing"
+                and remove_alias(name, expected=info)):
             print(f"Removed alias: {name}")
     return 0
 
 
-def remove_alias(name: str) -> bool:
+def remove_alias(name: str, expected=None) -> bool:
     """
     Remove an alias if it exists.
+
+    Args:
+        name (str): The alias to remove.
+        expected: When given, remove it only if its entry is still this one.
     """
     aliases = load_aliases()
 
-    if name not in aliases:
+    if name not in aliases or (expected is not None and aliases[name] != expected):
         return False
     
     alias_info = aliases[name]

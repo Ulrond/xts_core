@@ -210,6 +210,13 @@ def test_clean_removes_only_what_it_showed_if_still_missing(run, sources, monkey
         assert run("gone", "run", "hi")[0] == 0
 
 
+def test_remove_with_an_expected_entry_leaves_a_changed_one(run, sources):
+    shown = xts_alias.load_aliases()["gone"]
+    run("alias", "add", sources["same"], "--name", "gone")
+    assert xts_alias.remove_alias("gone", expected=shown) is False
+    assert run("gone", "run", "hi")[:2] == (0, "same\n")
+
+
 def test_removing_one_of_two_names_for_a_file_keeps_the_other_working(run, sources):
     run("alias", "add", sources["same"], "--name", "twin")
     assert run("alias", "remove", "twin")[0] == 0
