@@ -753,6 +753,40 @@ def test_keyring_credential(monkeypatch):
             return f'{service}:{user}'
     monkeypatch.setitem(sys.modules, 'keyring', FakeKeyring)
     assert resolve_credentials({'A': {'from': 'keyring', 'service': 'lab'}}, environ={}) == {'A': 'lab:A'}
+COMMAND_CREDENTIAL = 'credentials: {XTS_TEST_TOKEN: {from: env}, command: {from: env, required: false}}\n'
+
+
+@pytest.mark.parametrize('where', ['root', 'group'])
+def test_a_credential_named_command_is_still_a_credential(tmp_path, monkeypatch, aliases, capfd, where):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv('command', raising=False)
+    body = 'run:\n  show:\n    command: echo "token=$XTS_TEST_TOKEN"\n'
+    text = COMMAND_CREDENTIAL + body if where == 'root' else body.replace('run:\n', 'run:\n  ' + COMMAND_CREDENTIAL)
+    path = write(tmp_path, text)
+    doc = xts_format.load_file(str(path))
+    assert sorted(doc.effective_credentials(('run', 'show'))) == ['XTS_TEST_TOKEN', 'command']
+    assert list(doc.commands) == [('run', 'show')]
+    assert validate(path) == 0
+    capfd.readouterr()
+    monkeypatch.delenv('XTS_TEST_TOKEN', raising=False)
+    assert run_alias(monkeypatch, aliases, path, ['run', 'show']) == 1
+    assert 'Missing required credential' in capfd.readouterr().out
+    monkeypatch.setenv('XTS_TEST_TOKEN', 's3cr3t-value')
+    assert run_xts(monkeypatch, ['t', 'run', 'show']) == 0
+    out, err = capfd.readouterr()
+    assert 'token=***' in out and 's3cr3t-value' not in out + err
+
+
+@pytest.mark.parametrize('text, commands', [
+    ('credentials:\n  command: echo hi\n', [('credentials',)]),
+    ('credentials:\n  command: [echo hi]\n', [('credentials',)]),
+    ('credentials:\n  show:\n    command: echo hi\n', [('credentials', 'show')]),
+    ('meta:\n  credentials: {command: {from: env}}\nrun:\n  hi:\n    command: echo\n', [('run', 'hi')]),
+])
+def test_commands_named_credentials_stay_commands(text, commands):
+    assert list(xts_format.load_document(yaml.safe_load(text)).commands) == commands
+
+
 
 
 @pytest.mark.parametrize('creds', [
@@ -832,6 +866,16 @@ AGREEMENT = [
     'schema: xts/1\nrun:\n  hi:\n    command: echo\n',
     'meta: {env: [not, checked], safety: whatever}\nrun:\n  hi:\n    command: echo\n',
     'run:\n  hi:\n    command: echo\n    timeout: -1\n',
+    'credentials: {TOKEN: {from: env}, command: {from: env}}\nrun:\n  hi:\n    command: echo\n',
+    'credentials: {command: null}\nrun:\n  hi:\n    command: echo\n',
+    'run:\n  credentials: {command: {from: env}}\n  hi:\n    command: echo\n',
+    'credentials: {command: {from: vault}}\nrun:\n  hi:\n    command: echo\n',
+    'credentials: {command: {from: env}, sub: {command: echo}}\nrun:\n  hi:\n    command: echo\n',
+    'credentials:\n  command: echo hi\n',
+    'credentials:\n  command: 5\n',
+    'credentials:\n  command:\n    command: echo hi\n',
+    'credentials:\n  show:\n    command: echo hi\n',
+    'meta:\n  credentials: {command: {from: env}}\nrun:\n  hi:\n    command: echo\n',
 ]
 
 

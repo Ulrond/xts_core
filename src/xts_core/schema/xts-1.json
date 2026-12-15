@@ -30,7 +30,7 @@
     },
     "credentials": {
       "if": {
-        "$ref": "#/$defs/containsCommand"
+        "$ref": "#/$defs/credentialsGroup"
       },
       "then": {
         "$ref": "#/$defs/node"
@@ -110,11 +110,60 @@
         },
         {
           "not": {
+            "properties": {
+              "credentials": {
+                "anyOf": [
+                  {
+                    "not": {
+                      "$ref": "#/$defs/containsCommand"
+                    }
+                  },
+                  {
+                    "$ref": "#/$defs/credentialsNamedCommand"
+                  }
+                ]
+              }
+            },
             "additionalProperties": {
               "not": {
                 "$ref": "#/$defs/containsCommand"
               }
             }
+          }
+        }
+      ]
+    },
+    "credentialsNamedCommand": {
+      "description": "A credentials map with a credential named 'command'. Its 'command' is a credential (a map or null), so the map is not a command.",
+      "type": "object",
+      "required": [
+        "command"
+      ],
+      "properties": {
+        "command": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "not": {
+                "$ref": "#/$defs/containsCommand"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "credentialsGroup": {
+      "description": "A command or group of commands that is named 'credentials'.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/containsCommand"
+        },
+        {
+          "not": {
+            "$ref": "#/$defs/credentialsNamedCommand"
           }
         }
       ]
@@ -186,7 +235,7 @@
         },
         "credentials": {
           "if": {
-            "$ref": "#/$defs/containsCommand"
+            "$ref": "#/$defs/credentialsGroup"
           },
           "then": {
             "$ref": "#/$defs/node"

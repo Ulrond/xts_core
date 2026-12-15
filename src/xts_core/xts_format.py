@@ -446,13 +446,33 @@ def check_compatible_text(text: str, source: str) -> None:
     check_compatible(data, source)
 
 
-def contains_command(value) -> bool:
-    """True for a map that is, or holds somewhere below it, a command."""
+def is_credentials_map(value) -> bool:
+    """True for a ``credentials`` map that has a credential named ``command``.
+
+    Such a map has a ``command`` key without being a command: its value is
+    a credential (a map or nothing), where a command's is a string or list.
+    """
+    if not isinstance(value, dict) or 'command' not in value:
+        return False
+    spec = value['command']
+    return spec is None or (isinstance(spec, dict) and not contains_command(spec))
+
+
+def contains_command(value, key=None) -> bool:
+    """True for a map that is, or holds somewhere below it, a command.
+
+    Args:
+        value: The value to look in.
+        key: The key the value sits under, when known. A ``credentials``
+            map with a credential named ``command`` is not a command.
+    """
     if not isinstance(value, dict):
+        return False
+    if key == 'credentials' and is_credentials_map(value):
         return False
     if 'command' in value:
         return True
-    return any(contains_command(child) for child in value.values())
+    return any(contains_command(child, name) for name, child in value.items())
 
 
 def _where(path: tuple) -> str:
@@ -714,7 +734,7 @@ def _load_v1(data: dict, source: str, declared: bool, check_shell: bool = True,
         for key, value in node.items():
             child_path = path + (key,)
             child_where = f'{where}/{key}'
-            if contains_command(value):
+            if contains_command(value, key):
                 if key in GROUP_KEYS or key in COMMAND_KEYS or key in ROOT_KEYS:
                     warnings.append(
                         f'"{child_where}" is a command but "{key}" is also an xts key; '
