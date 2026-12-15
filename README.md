@@ -95,6 +95,8 @@ All XTS usage is now via **aliases**. You must add an alias for each .xts file (
   # aliases will be named as prefix/filename
   ```
 
+A file that is not valid YAML, or has no commands, is refused. `xts alias refresh` makes the same check and keeps the last working copy.
+
 ### Listing Aliases
 
 ```sh
