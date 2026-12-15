@@ -282,7 +282,7 @@ def add_alias(name: str, cached_path: str, source: str) -> None:
         "source": source
     }
     try:
-        with open(cached_path, encoding="utf-8") as f:
+        with open(cached_path, encoding="utf-8", errors="replace") as f:
             sources = snapshot_sources(f.read())
     except OSError:
         sources = {}
@@ -295,7 +295,7 @@ def _declared_sources(xts_text: str) -> list[str]:
     """The URLs an .xts file lists under its top-level `sources:`."""
     try:
         data = yaml.safe_load(xts_text)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError):  # ValueError: a bad date such as 2026-13-45
         return []
     declared = data.get("sources") if isinstance(data, dict) else None
     if not isinstance(declared, list):
@@ -343,7 +343,7 @@ def sources_state(alias_info) -> dict:
     """
     recorded = alias_info.get("sources", {}) if isinstance(alias_info, dict) else {}
     try:
-        with open(_get_cached_path(alias_info), encoding="utf-8") as f:
+        with open(_get_cached_path(alias_info), encoding="utf-8", errors="replace") as f:
             current = snapshot_sources(f.read())
     except OSError:
         return {}
@@ -440,9 +440,9 @@ def run_alias_check(alias_info) -> list[str]:
         check failed, timed out or could not run (offline must stay quiet).
     """
     try:
-        with open(_get_cached_path(alias_info), encoding="utf-8") as f:
+        with open(_get_cached_path(alias_info), encoding="utf-8", errors="replace") as f:
             data = yaml.safe_load(f)
-    except (OSError, yaml.YAMLError):
+    except (OSError, yaml.YAMLError, ValueError):  # ValueError: a bad date such as 2026-13-45
         return []
     section = data.get("check") if isinstance(data, dict) else None
     command = section.get("command") if isinstance(section, dict) else None
