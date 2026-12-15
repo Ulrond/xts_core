@@ -727,6 +727,53 @@ def test_legacy_file_with_format_error_still_runs(tmp_path, monkeypatch, aliases
     assert 'still runs' in out and 'Running it as before' in err
 
 
+@pytest.mark.parametrize('error', [
+    'other:\n  x:\n    command: echo x\n    inputs: "not a list"\n',
+    'other:\n  x:\n    command: 5\n',
+    'other:\n  x:\n    command: echo x\n    params: [a]\n',
+    'requires: lots\n',
+    'notes: [{command: echo}]\n',
+    'env: [A]\n',
+])
+def test_unrelated_format_error_keeps_the_protections(tmp_path, monkeypatch, aliases, capfd, error):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv('XTS_TEST_TOKEN', raising=False)
+    path = write(tmp_path, error + PROTECTED)
+    assert run_alias(monkeypatch, aliases, path, ['dev', 'wipe']) == 1
+    assert 'marked destructive' in capfd.readouterr().out
+    assert run_xts(monkeypatch, ['t', 'locked', 'show']) == 1
+    assert 'Missing required credential' in capfd.readouterr().out
+    assert run_xts(monkeypatch, ['t', 'dev', 'status']) == 0
+    assert run_xts(monkeypatch, ['t', 'dev', 'wipe', '--yes']) == 0
+    assert (tmp_path / 'wiped').exists() and not (tmp_path / 'shown').exists()
+
+
+def test_format_error_on_the_protected_command_keeps_its_protection(tmp_path, monkeypatch, aliases, capfd):
+    monkeypatch.chdir(tmp_path)
+    path = write(tmp_path, 'run:\n  hi:\n    command: touch ran\n    inputs: bad\n    safety: destructive\n')
+    assert run_alias(monkeypatch, aliases, path, ['run', 'hi']) == 1
+    assert not (tmp_path / 'ran').exists()
+
+
+def test_near_miss_of_destructive_still_asks(tmp_path, monkeypatch, aliases, capfd):
+    monkeypatch.chdir(tmp_path)
+    path = write(tmp_path, 'run:\n  hi:\n    command: touch ran\n    safety: Destructive\n')
+    assert run_alias(monkeypatch, aliases, path, ['run', 'hi']) == 1
+    assert not (tmp_path / 'ran').exists()
+
+
+def test_command_with_malformed_credentials_is_refused(tmp_path, monkeypatch, aliases, capfd):
+    monkeypatch.chdir(tmp_path)
+    path = write(tmp_path, 'a:\n  credentials: {TOKEN: {from: vault}}\n  hi:\n    command: touch ran\n'
+                           'b:\n  ok:\n    command: echo fine\n')
+    assert run_alias(monkeypatch, aliases, path, ['a', 'hi', '--yes']) == 1
+    out = capfd.readouterr().out
+    assert 'TOKEN' in out and 'not run' in out
+    assert not (tmp_path / 'ran').exists()
+    assert run_xts(monkeypatch, ['t', 'a', 'hi', '--help']) == 0
+    assert run_xts(monkeypatch, ['t', 'b', 'ok']) == 0
+
+
 def test_declared_file_with_format_error_is_refused(tmp_path, monkeypatch, aliases, capfd):
     path = write(tmp_path, 'schema: xts/1\nrun:\n  hi:\n    command: echo nope\n    safety: risky\n')
     assert run_alias(monkeypatch, aliases, path, ['run', 'hi']) == 1

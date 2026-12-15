@@ -234,7 +234,7 @@ Every other key is metadata: it may hold a scalar, list or map, tools can read i
 
 Credential sources: `from: env` reads the variable of the same name (or `var:`), `from: file` reads `path:`, and `from: keyring` reads the system keyring (`service:`, default `xts`; `username:`, default the credential name).
 
-A legacy file that breaks these rules still runs, with a warning; a file that declares `schema:` must pass them.
+A legacy file that breaks these rules still runs, with a warning, and keeps the `safety` and `credentials` it declares correctly; a command whose `credentials` are malformed is refused, as they could not be masked. A file that declares `schema:` must pass them all.
 
 ### Optional packages
 

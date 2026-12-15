@@ -128,6 +128,7 @@ class XtsCommand:
     exports: list = field(default_factory=list)
     credentials: dict = field(default_factory=dict)
     metadata: dict = field(default_factory=dict)
+    refusal: str = ''
 
 
 @dataclass
@@ -141,6 +142,7 @@ class XtsGroup:
     env_file: list = field(default_factory=list)
     metadata: dict = field(default_factory=dict)
     children: list = field(default_factory=list)
+    refusal: str = ''
 
 
 @dataclass
@@ -183,6 +185,14 @@ class XtsDocument:
             if node.safety:
                 return node.safety
         return None
+
+    def refusal(self, path: tuple) -> str:
+        """Why a command must not run, or '' when it may.
+
+        Set on a legacy file whose ``credentials`` cannot be read: they
+        could be neither checked nor masked.
+        """
+        return next((node.refusal for node in self._chain(path) if node.refusal), '')
 
     def effective_credentials(self, path: tuple) -> dict:
         """Credentials declared on the file, its groups and the command."""
@@ -635,22 +645,55 @@ _COMMAND_CHECKS = {
 }
 
 
-def _load_v1(data: dict, source: str, declared: bool, check_shell: bool = True) -> XtsDocument:
-    """Loader for schema xts/1 (and legacy files that declare no schema)."""
+def _load_v1(data: dict, source: str, declared: bool, check_shell: bool = True,
+             strict: bool = True) -> XtsDocument:
+    """Loader for schema xts/1 (and legacy files that declare no schema).
+
+    With ``strict=False`` a malformed key becomes a warning and the rest of
+    the file still loads, so one mistake cannot switch off the ``safety``
+    and ``credentials`` declared elsewhere.
+    """
     groups = {}
     commands = {}
     warnings = []
     requires = {}
 
+    def check(checker, *args, default=None):
+        """Run one check; when not strict, warn and use the default."""
+        try:
+            return checker(*args)
+        except XtsFormatError as exc:
+            if strict:
+                raise
+            warnings.append(str(exc))
+            return default
+
+    def set_key(node, key: str, value, checker, where: str) -> None:
+        """Check a key xts owns and put it on its command or group."""
+        try:
+            setattr(node, key, checker(value, where))
+        except XtsFormatError as exc:
+            if strict:
+                raise
+            warnings.append(str(exc))
+            if key == 'credentials':
+                node.refusal = str(exc)
+            elif key == 'safety' and 'destructive' in str(value).lower():
+                node.safety = 'destructive'
+            elif key == 'description':
+                node.description = str(value)
+            elif key == 'params' and isinstance(value, dict):
+                node.params = value
+
     def load_command(path: tuple, node: dict) -> XtsCommand:
         where = _where(path)
-        validate_command_value(node['command'], f'{where}/command', check_shell)
+        check(validate_command_value, node['command'], f'{where}/command', check_shell)
         command = XtsCommand(path=path, command=node['command'])
         for key, value in node.items():
             if key == 'command':
                 continue
             if key in _COMMAND_CHECKS:
-                setattr(command, key, _COMMAND_CHECKS[key](value, f'{where}/{key}'))
+                set_key(command, key, value, _COMMAND_CHECKS[key], f'{where}/{key}')
             else:
                 command.metadata[key] = value
         return command
@@ -672,18 +715,18 @@ def _load_v1(data: dict, source: str, declared: bool, check_shell: bool = True) 
                     groups[child_path] = load_group(child_path, value, False)
                 group.children.append(child_path)
             elif is_root and key == 'schema':
-                parse_schema_field(value)
+                check(parse_schema_field, value)
             elif is_root and key == 'requires':
-                requires.update(_check_requires(value, child_where))
+                requires.update(check(_check_requires, value, child_where, default={}))
             elif is_root and key == 'command':
                 # 2.0.0 checked a top-level command too, though it never runs.
-                validate_command_value(value, child_where, check_shell)
+                check(validate_command_value, value, child_where, check_shell)
                 group.metadata[key] = value
             elif key in _GROUP_CHECKS:
-                setattr(group, key, _GROUP_CHECKS[key](value, child_where))
+                set_key(group, key, value, _GROUP_CHECKS[key], child_where)
             else:
                 if isinstance(value, list):
-                    _check_list_value(value, child_where)
+                    check(_check_list_value, value, child_where)
                 group.metadata[key] = value
         return group
 
@@ -724,6 +767,16 @@ def load_document(data, source: str = '<file>', current: str | None = None,
         check_compatible({'schema': data['schema']}, source, current)
         raise XtsFormatError(f'{source}: no loader for schema xts/{major}')
     return loader(data, source, declared, check_shell)
+
+
+def load_legacy(data, source: str = '<file>') -> XtsDocument:
+    """Load a legacy file that breaks the format, keeping what is valid.
+
+    Used to run such a file as before, with its valid protections. What is
+    malformed is in the document's ``warnings``.
+    """
+    return _load_v1(data if isinstance(data, dict) else {}, source, False,
+                    check_shell=False, strict=False)
 
 
 def load_file(path: str, **kwargs) -> XtsDocument:

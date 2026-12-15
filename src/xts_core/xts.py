@@ -130,7 +130,8 @@ class XTS():
 
         A file that declares a newer schema, or a `requires.xts` this xts
         does not meet, is refused. A legacy file (no `schema:`) that breaks
-        the format still runs as it did before, with a warning.
+        the format still runs as it did before, with a warning; the
+        protections it declares correctly still apply.
 
         Args:
             config (str): Path to the XTS configuration file.
@@ -167,8 +168,7 @@ class XTS():
                 error(escape(f'{exc}\nCheck the file with: xts validate {config}'))
             warning(escape(f'{config}: {exc}. Running it as before; '
                            f'check it with: xts validate {config}'), stderr=True)
-            self._command_sections = self._get_command_sections()
-            return
+            self._document = xts_format.load_legacy(self._xts_config, source=config)
         self._command_sections = self._document.runner_config()
 
 
@@ -373,6 +373,10 @@ class XTS():
         if path not in document.commands:
             return arguments, []
         run_path = document.runner_command_path(path)
+        refusal = document.refusal(path) or document.refusal(run_path)
+        if refusal:
+            error(escape(f'{refusal}\nIts credentials cannot be checked or masked, '
+                         'so the command was not run.'))
         if run_path != path:
             warning(escape(f'yaml_runner 2.2 runs "{" ".join(run_path)}" for '
                            f'"{" ".join(path)}" because they share a name; '
