@@ -753,6 +753,36 @@ def test_keyring_credential(monkeypatch):
             return f'{service}:{user}'
     monkeypatch.setitem(sys.modules, 'keyring', FakeKeyring)
     assert resolve_credentials({'A': {'from': 'keyring', 'service': 'lab'}}, environ={}) == {'A': 'lab:A'}
+
+
+def test_keyring_backend_error_is_a_credential_error(monkeypatch):
+    class BrokenKeyring:
+        @staticmethod
+        def get_password(service, user):
+            raise RuntimeError('backend detail: s3cr3t-path')
+    monkeypatch.setitem(sys.modules, 'keyring', BrokenKeyring)
+    with pytest.raises(CredentialError) as exc:
+        resolve_credentials({'A': {'from': 'keyring', 'service': 'lab'}}, environ={})
+    message = str(exc.value)
+    assert 'A' in message and 'keyring service "lab"' in message and 'backend detail' not in message
+    assert exc.value.__cause__ is None and exc.value.__suppress_context__
+
+
+def test_keyring_backend_error_stops_the_command_without_a_traceback(tmp_path, monkeypatch, aliases, capfd):
+    class BrokenKeyring:
+        @staticmethod
+        def get_password(service, user):
+            raise RuntimeError('backend detail')
+    monkeypatch.setitem(sys.modules, 'keyring', BrokenKeyring)
+    monkeypatch.chdir(tmp_path)
+    path = write(tmp_path, 'run:\n  credentials: {LAB: {from: keyring, required: false}}\n'
+                           '  hi:\n    command: touch ran\n')
+    assert run_alias(monkeypatch, aliases, path, ['run', 'hi']) == 1
+    out, err = capfd.readouterr()
+    assert 'LAB' in out and 'backend detail' not in out + err and 'Traceback' not in out + err
+    assert not (tmp_path / 'ran').exists()
+
+
 COMMAND_CREDENTIAL = 'credentials: {XTS_TEST_TOKEN: {from: env}, command: {from: env, required: false}}\n'
 
 

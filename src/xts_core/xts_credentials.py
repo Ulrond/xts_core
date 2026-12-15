@@ -72,7 +72,13 @@ def _read_keyring(name: str, spec: dict, environ) -> str | None:
         raise CredentialError(
             f'Credential {name} is read from the system keyring, which needs the optional '
             '"keyring" package: pip install keyring') from exc
-    return keyring.get_password(spec.get('service') or 'xts', spec.get('username') or name) or None
+    try:
+        return keyring.get_password(spec.get('service') or 'xts', spec.get('username') or name) or None
+    except Exception:
+        # The backend's own text may say more than a message should, so it is left out.
+        raise CredentialError(
+            f'Credential {name} could not be read from {_where(name, spec)}: '
+            'the keyring gave an error. Check that a keyring backend is set up.') from None
 
 
 _READERS = {'env': _read_env, 'file': _read_file, 'keyring': _read_keyring}
