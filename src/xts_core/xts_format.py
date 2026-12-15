@@ -378,8 +378,11 @@ def parse_schema_field(value) -> int:
 
 
 def declared_major(data: dict) -> tuple[int, bool]:
-    """The file's schema major and whether it was declared."""
-    if isinstance(data, dict) and 'schema' in data:
+    """The file's schema major and whether it was declared.
+
+    A command, or a group of commands, named ``schema`` declares nothing.
+    """
+    if isinstance(data, dict) and 'schema' in data and not contains_command(data['schema']):
         return parse_schema_field(data['schema']), True
     return LEGACY_MAJOR, False
 
@@ -404,7 +407,9 @@ def check_compatible(data, source: str = '<file>', current: str | None = None) -
     if not isinstance(data, dict):
         return
     major, _ = declared_major(data)
-    requires = data.get('requires') if isinstance(data.get('requires'), dict) else {}
+    requires = data.get('requires')
+    if not isinstance(requires, dict) or contains_command(requires):
+        requires = {}
     if major not in SUPPORTED_MAJORS:
         if major > LATEST_MAJOR:
             needs = f'schema xts/{major}'

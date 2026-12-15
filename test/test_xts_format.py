@@ -214,6 +214,20 @@ def test_reserved_name_used_as_command_stays_a_command(tmp_path, capsys):
     assert ('setup', 'env') in xts_format.load_file(str(path)).commands
 
 
+@pytest.mark.parametrize('text, argv', [
+    ('schema:\n  show:\n    command: echo it ran\n', ['schema', 'show']),
+    ('schema:\n  command: echo it ran\n', ['schema']),
+    ('requires:\n  xts:\n    command: echo it ran\n', ['requires', 'xts']),
+])
+def test_command_groups_named_like_header_keys_add_and_run(tmp_path, monkeypatch, aliases, capfd, text, argv):
+    path = write(tmp_path, text)
+    assert run_xts(monkeypatch, ['alias', 'add', str(path), '--name', 'r']) == 0
+    assert run_xts(monkeypatch, ['alias', 'refresh', 'r']) == 0
+    assert run_xts(monkeypatch, ['r'] + argv) == 0
+    assert 'it ran' in capfd.readouterr().out
+    assert validate(path) == 0
+
+
 # --- Schema versions -------------------------------------------------------
 
 def test_declared_xts1_loads(tmp_path):
