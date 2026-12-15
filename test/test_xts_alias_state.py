@@ -138,6 +138,20 @@ def test_clean_yes_removes_only_aliases_with_a_missing_file(run, sources, monkey
     assert run("alias", "clean")[:2] == (0, "No aliases to clean\n")
 
 
+def test_clean_keeps_an_alias_whose_file_cannot_be_read(run, sources, monkeypatch):
+    read_bytes = xts_alias.Path.read_bytes
+
+    def denied(path):
+        if path == sources["same"]:
+            raise PermissionError(path)
+        return read_bytes(path)
+
+    monkeypatch.setattr(xts_alias.Path, "read_bytes", denied)
+    assert "same (unreadable) ->" in run("alias", "list")[1]
+    run("alias", "clean", "--yes")
+    assert set(xts_alias.load_aliases()) == {"same", "edited"}
+
+
 def test_removing_one_of_two_names_for_a_file_keeps_the_other_working(run, sources):
     run("alias", "add", sources["same"], "--name", "twin")
     assert run("alias", "remove", "twin")[0] == 0
