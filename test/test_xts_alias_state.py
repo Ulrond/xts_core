@@ -259,7 +259,7 @@ def test_check_runs_again_after_a_day(run, tmp_path, checking, monkeypatch):
     (tmp_path / "update_check.json").unlink(missing_ok=True)
     xts_alias.update_notice(now=DAY0)
     assert xts_alias.updates_needed() == ["core: moved"]
-    with open(xts_alias._check_file()) as f:
+    with open(xts_alias._update_check_path()) as f:
         assert json.load(f) == {"time": DAY0}
     monkeypatch.setattr(xts_alias, "updates_needed", lambda: ["core: moved"])
     import io, contextlib

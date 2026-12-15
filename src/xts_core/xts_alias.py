@@ -474,7 +474,7 @@ def updates_needed() -> list[str]:
     return lines
 
 
-def _check_file() -> str:
+def _update_check_path() -> str:
     """When the update check last ran; beside the alias file, so it moves with it."""
     return os.path.join(os.path.dirname(ALIAS_FILE), "update_check.json")
 
@@ -489,7 +489,7 @@ def update_notice(now: float | None = None) -> None:
     if os.getenv("XTS_NO_UPDATE_CHECK") or os.getenv("_XTS_COMPLETE"):
         return
     now = time.time() if now is None else now
-    check_file = _check_file()
+    check_file = _update_check_path()
     try:
         with open(check_file, encoding="utf-8") as f:
             last = json.load(f).get("time", 0)
