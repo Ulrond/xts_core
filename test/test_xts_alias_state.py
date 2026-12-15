@@ -138,6 +138,14 @@ def test_clean_yes_removes_only_aliases_with_a_missing_file(run, sources, monkey
     assert run("alias", "clean")[:2] == (0, "No aliases to clean\n")
 
 
+def test_a_source_replaced_by_a_folder_is_missing(run, sources):
+    sources["same"].unlink()
+    sources["same"].mkdir()
+    assert "same (missing) ->" in run("alias", "list")[1]
+    run("alias", "clean", "--yes")
+    assert "same" not in xts_alias.load_aliases()
+
+
 def test_clean_keeps_an_alias_whose_file_cannot_be_read(run, sources, monkeypatch):
     read_bytes = xts_alias.Path.read_bytes
 

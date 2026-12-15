@@ -290,7 +290,7 @@ def alias_state(alias_info, check_url: bool = False) -> str:
     if not _is_url(source):
         try:
             same = Path(source).read_bytes() == cached.read_bytes()
-        except (FileNotFoundError, NotADirectoryError):
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
             return "missing"
         except OSError:
             return "unreadable"  # it may come back, so clean must not remove it
