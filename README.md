@@ -10,6 +10,8 @@
 
 XTS is a flexible, declarative command orchestration system for embedded and developer workflows. It replaces ad-hoc scripts with structured, reusable, and readable command definitions written in YAML, making complex command workflows consistent, discoverable, and easy to maintain.
 
+New to testing in RDK? Start with [Testing from the bottom up](https://github.com/rdkcentral/xts_core/wiki/Testing-from-the-bottom-up): the test levels, the tools, xts as one handle for every brick, and how an assistant writes the test plan and suites with you.
+
 ---
 
 ## Table of Contents
