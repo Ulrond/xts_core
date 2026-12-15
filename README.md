@@ -230,7 +230,7 @@ Every other key is metadata: it may hold a scalar, list or map, tools can read i
 | `env`, `env_file` | file, group, command | `{NAME: value}`; path or list of paths | Accepted; applied with yaml_runner 2.4 ([#81](https://github.com/rdkcentral/xts_core/issues/81)) |
 | `exports` | command | list of variable names | Accepted; applied with yaml_runner 2.4 ([#81](https://github.com/rdkcentral/xts_core/issues/81)) |
 
-`--yes` goes before the alias (`xts --yes myalias device flash`) or anywhere after a destructive command. Without `--yes` and without a terminal to ask on, a destructive command is refused.
+`--yes` goes before the alias (`xts --yes myalias device flash`) or anywhere after a destructive command. Without `--yes` and without a terminal to ask on, a destructive command is refused. Any other option goes after the command: one placed before it is refused and nothing runs. `xts <alias> <group> <command> --help` shows help without asking or needing credentials.
 
 Credential sources: `from: env` reads the variable of the same name (or `var:`), `from: file` reads `path:`, and `from: keyring` reads the system keyring (`service:`, default `xts`; `username:`, default the credential name).
 

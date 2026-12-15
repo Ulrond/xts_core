@@ -96,6 +96,8 @@ CREDENTIAL_KEYS = ('from', 'required', 'path', 'var', 'service', 'username', 'de
 INPUT_TYPES = ('string', 'integer', 'number', 'boolean', 'array', 'object', 'path')
 ENV_NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 INPUT_NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_-]*$')
+#: Options yaml_runner answers with help, running nothing.
+HELP_OPTIONS = ('-h', '--help')
 SCHEMA_VALUE = re.compile(r'^xts/([1-9][0-9]*)$')
 
 
@@ -213,30 +215,49 @@ class XtsDocument:
         return bool(self.effective_env(path) or self.effective_env_files(path)
                     or (command is not None and command.exports))
 
-    def find_command(self, args: list[str]) -> tuple | None:
+    def find_command(self, args: list[str]) -> tuple[tuple, bool]:
         """Walk the command-line arguments down the groups to a command.
 
         Args:
             args (list[str]): Arguments after the alias name.
 
         Returns:
-            tuple | None: The command's path, or None when the arguments
-            stop at a group (for example ``--help``).
+            tuple: (path, wants_help). The path is a command's, or a
+            group's when the arguments name no command, which runs nothing.
+            wants_help is True when yaml_runner would print help for the
+            path. After a passthrough command only an immediate ``--help``
+            counts; a later one may be data for the command.
+
+        Raises:
+            XtsFormatError: An option comes before the command. yaml_runner
+                2.2 would still run the command, so it must be refused.
         """
         path = ()
-        for arg in args:
+        for index, arg in enumerate(args):
             if arg == '--yes':
                 continue
+            if arg in HELP_OPTIONS:
+                return path, True
             if arg.startswith('-'):
-                return None
+                option = arg.split('=', 1)[0]
+                raise XtsFormatError(f'Option "{option}" comes before the command, so the command was '
+                                     'not run. Put options after the command name.')
             candidate = path + (arg,)
             if candidate in self.commands:
-                return candidate
-            if candidate in self.groups:
-                path = candidate
-                continue
-            return None
-        return None
+                return candidate, self._wants_help(candidate, args[index + 1:])
+            if candidate not in self.groups:
+                return path, False
+            path = candidate
+        return path, False
+
+    def _wants_help(self, path: tuple, args: list[str]) -> bool:
+        """True when the arguments after a command ask for its help."""
+        args = [arg for arg in args if arg != '--yes']
+        if self.commands[path].params.get('passthrough'):
+            return bool(args) and args[0] in HELP_OPTIONS
+        if '--' in args:
+            args = args[:args.index('--')]
+        return any(arg in HELP_OPTIONS for arg in args)
 
     def runner_config(self) -> dict:
         """The commands as plain yaml_runner input, metadata removed.

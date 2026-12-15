@@ -354,16 +354,23 @@ class XTS():
         """Apply the checks xts enforces before a command runs.
 
         Destructive commands need confirmation (or --yes), and the declared
-        credentials must be present; they are put in the environment.
+        credentials must be present; they are put in the environment. Help
+        needs neither. When the command cannot be worked out, nothing runs.
 
         Returns:
             tuple: (arguments for yaml_runner, secret values to mask)
         """
         document = self._document
         if document is None:
-            return arguments, []
-        path = document.find_command(arguments)
-        if path is None:
+            error('The xts file is not loaded, so its safety checks cannot be made. Command not run.')
+        try:
+            path, wants_help = document.find_command(arguments)
+        except xts_format.XtsFormatError as exc:
+            error(escape(str(exc)))
+        if wants_help:
+            # Only the path and --help go on, so nothing can run unchecked.
+            return [*path, '--help'], []
+        if path not in document.commands:
             return arguments, []
         run_path = document.runner_command_path(path)
         if run_path != path:

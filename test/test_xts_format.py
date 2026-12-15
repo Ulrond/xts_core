@@ -484,6 +484,67 @@ def test_destructive_marked_in_help(tmp_path, monkeypatch, aliases, capfd):
     assert 'Flash it (destructive)' in out
 
 
+OPTION_FIRST = [
+    ['--preview', 'dev', 'wipe'], ['dev', '--preview', 'wipe'], ['-x', 'dev', 'wipe'],
+    ['--', 'dev', 'wipe'], ['--preview=1', 'dev', 'wipe', '--yes'],
+]
+
+
+@pytest.mark.parametrize('argv', OPTION_FIRST, ids=' '.join)
+def test_option_before_a_command_is_refused_not_run(tmp_path, monkeypatch, aliases, capfd, argv):
+    monkeypatch.chdir(tmp_path)
+    path = write(tmp_path, SAFETY)
+    assert run_alias(monkeypatch, aliases, path, argv) == 1
+    assert 'before the command' in capfd.readouterr().out
+    assert not (tmp_path / 'wiped').exists()
+
+
+@pytest.mark.parametrize('argv', [[], ['dev'], ['dev', 'nope'], ['nope', 'dev', 'wipe']], ids=str)
+def test_unresolved_command_gives_the_usage_error(tmp_path, monkeypatch, aliases, capfd, argv):
+    monkeypatch.chdir(tmp_path)
+    path = write(tmp_path, SAFETY)
+    assert run_alias(monkeypatch, aliases, path, argv) == 2
+    assert 'error:' in capfd.readouterr().err
+    assert not (tmp_path / 'wiped').exists()
+
+
+def test_a_command_without_a_loaded_document_is_refused(monkeypatch, capsys):
+    xts = XTS()
+    with pytest.raises(SystemExit) as exc:
+        xts._prepare_command('t', ['dev', 'wipe'], False)
+    assert exc.value.code == 1
+
+
+PROTECTED = SAFETY + 'locked:\n  credentials: {XTS_TEST_TOKEN: {from: env}}\n  show:\n    command: touch shown\n'
+
+
+@pytest.mark.parametrize('argv', [
+    ['dev', 'wipe', '--help'], ['dev', 'wipe', '-h'], ['dev', 'flash', '--help'],
+    ['dev', 'wipe', '--yes', '--help'], ['dev', 'wipe', '--help', 'extra'],
+    ['dev', 'flash', 'extra', '--help'], ['locked', 'show', '--help'],
+], ids=' '.join)
+def test_command_help_needs_no_confirmation_or_credentials(tmp_path, monkeypatch, aliases, capfd, argv):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv('XTS_TEST_TOKEN', raising=False)
+    path = write(tmp_path, PROTECTED)
+    assert run_alias(monkeypatch, aliases, path, argv) == 0
+    out = capfd.readouterr().out
+    assert 'usage' in out.lower() and argv[1] in out
+    assert not {'wiped', 'flashed', 'shown'} & {p.name for p in tmp_path.iterdir()}
+
+
+@pytest.mark.parametrize('argv', [
+    ['dev', 'wipe', 'extra', '--help'], ['dev', 'wipe', '--', '--help'],
+    ['dev', 'wipe', '-1', '--help'],
+], ids=' '.join)
+def test_help_passed_as_data_does_not_skip_the_checks(tmp_path, monkeypatch, aliases, capfd, argv):
+    monkeypatch.chdir(tmp_path)
+    path = write(tmp_path, SAFETY)
+    assert run_alias(monkeypatch, aliases, path, argv) == 1
+    assert 'marked destructive' in capfd.readouterr().out
+    assert not (tmp_path / 'wiped').exists()
+
+
 def test_bad_safety_fails(tmp_path, capsys):
     assert validate(write(tmp_path, 'run:\n  hi:\n    command: echo\n    safety: risky\n')) == 1
     assert 'safety' in capsys.readouterr().out
