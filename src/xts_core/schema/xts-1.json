@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/rdkcentral/xts_core/develop/src/xts_core/schema/xts-1.json",
-  "$comment": "Copyright 2026 RDK Management. Licensed under the Apache License, Version 2.0. Schema xts/1: files that declare 'schema: xts/1' and legacy files that declare no schema.",
+  "$comment": "Schema xts/1: files that declare 'schema: xts/1' and legacy files that declare no schema.",
   "title": "XTS command file (schema xts/1)",
   "description": "An .xts file. Groups and commands are maps; a map with a 'command' key is a command. Keys xts does not own are metadata and ignored at run time.",
   "type": "object",
