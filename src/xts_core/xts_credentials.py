@@ -59,9 +59,11 @@ def _read_env(name: str, spec: dict, environ) -> str | None:
 def _read_file(name: str, spec: dict, environ) -> str | None:
     path = Path(os.path.expandvars(spec['path'])).expanduser()
     try:
-        value = path.read_text(encoding='utf-8').strip()
+        value = path.read_text(encoding='utf-8', newline='')
     except OSError:
         return None
+    # Only the line ending an editor adds: spaces can be part of a password.
+    value = value.removesuffix('\n').removesuffix('\r')
     return value or None
 
 

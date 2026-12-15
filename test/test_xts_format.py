@@ -41,6 +41,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), '../src'))
 from xts_core import xts_alias, xts_format
 from xts_core.xts import XTS
 from xts_core.xts_alias import add_alias
+from xts_core.xts_credentials import _read_file
 from xts_core.xts_credentials import (CredentialError, MaskingStream, inject_credentials,
                                       masked_output, resolve_credentials)
 from xts_core.xts_migrate import migrate_text, run_migrate
@@ -697,6 +698,23 @@ def test_credential_from_file_is_injected(tmp_path, monkeypatch, aliases, capfd)
     assert run_alias(monkeypatch, aliases, path, ['run', 'show']) == 0
     out = capfd.readouterr().out
     assert 'got ***' in out and 'filesecret' not in out
+
+
+@pytest.mark.parametrize('content, expected', [
+    ('  pass word \n', '  pass word '),
+    ('secret\r\n', 'secret'),
+    ('secret', 'secret'),
+    ('line one\nline two\n', 'line one\nline two'),
+])
+def test_a_file_credential_keeps_its_spaces_and_loses_one_line_ending(tmp_path, content, expected):
+    (tmp_path / 'key').write_bytes(content.encode())
+    assert _read_file('KEY', {'path': str(tmp_path / 'key')}, {}) == expected
+
+
+@pytest.mark.parametrize('content', ['', '\n'])
+def test_an_empty_file_credential_is_not_found(tmp_path, content):
+    (tmp_path / 'key').write_text(content)
+    assert _read_file('KEY', {'path': str(tmp_path / 'key')}, {}) is None
 
 
 def test_credential_secret_masked_in_xts_errors(tmp_path, monkeypatch, aliases, capfd):
