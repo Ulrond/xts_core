@@ -282,7 +282,7 @@ def test_requires_newer_xts_is_refused_at_run(tmp_path, monkeypatch, aliases, ca
     path = write(tmp_path, 'requires: {xts: ">=2.1"}\nrun:\n  hi:\n    command: touch ran\n')
     monkeypatch.chdir(tmp_path)
     assert run_alias(monkeypatch, aliases, path, ['run', 'hi']) == 1
-    out = capfd.readouterr().out
+    out = ' '.join(capfd.readouterr().out.split())  # rich wraps long temp paths
     assert 'needs xts >=2.1' in out and 'this is xts 2.0.0' in out and 'Upgrade xts' in out
     assert not (tmp_path / 'ran').exists()
 
