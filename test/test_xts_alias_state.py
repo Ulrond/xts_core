@@ -189,6 +189,27 @@ def test_an_unreadable_copy_of_a_url_is_reported_by_check(run, monkeypatch):
     assert "web (unreadable) ->" in run("alias", "list", "--check")[1]
 
 
+@pytest.mark.parametrize("change", ["restored", "re-added", "removed"])
+def test_clean_removes_only_what_it_showed_if_still_missing(run, sources, monkeypatch, change):
+    def reply(_prompt=""):
+        if change == "restored":
+            sources["gone"].write_text(GOOD % "back", encoding="utf-8")
+        elif change == "re-added":
+            sources["same"].rename(sources["gone"].with_name("new.xts"))
+            xts_alias.remove_alias("gone")
+            run("alias", "add", sources["gone"].with_name("new.xts"), "--name", "gone")
+        else:
+            xts_alias.remove_alias("gone")
+        return "y"
+
+    monkeypatch.setattr("builtins.input", reply)
+    code, out, _ = run("alias", "clean")
+    assert code == 0 and "Removed alias" not in out
+    if change != "removed":
+        assert "gone" in xts_alias.load_aliases()
+        assert run("gone", "run", "hi")[0] == 0
+
+
 def test_removing_one_of_two_names_for_a_file_keeps_the_other_working(run, sources):
     run("alias", "add", sources["same"], "--name", "twin")
     assert run("alias", "remove", "twin")[0] == 0

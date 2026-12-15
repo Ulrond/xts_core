@@ -340,14 +340,14 @@ def clean_aliases(assume_yes: bool = False) -> int:
     Returns:
         int: 0 when nothing is left to clean, 1 when the user said no.
     """
-    missing = [name for name, info in sorted(load_aliases().items())
-               if alias_state(info) == "missing"]
+    missing = {name: info for name, info in sorted(load_aliases().items())
+               if alias_state(info) == "missing"}
     if not missing:
         print("No aliases to clean")
         return 0
     print("These aliases have a missing file:")
-    for name in missing:
-        print(f"  {name} -> {_get_source(load_aliases()[name])}")
+    for name, info in missing.items():
+        print(f"  {name} -> {_get_source(info)}")
     if not assume_yes:
         try:
             answer = input("Remove them? [y/N] ")
@@ -356,9 +356,13 @@ def clean_aliases(assume_yes: bool = False) -> int:
         if answer.strip().lower() not in ("y", "yes"):
             print("Nothing removed. Use --yes to remove them without asking.")
             return 1
-    for name in missing:
-        remove_alias(name)
-        print(f"Removed alias: {name}")
+    # Only what was shown, and only if it is still as shown: the file may
+    # have come back, or the name been added again, while xts waited.
+    current = load_aliases()
+    for name, info in missing.items():
+        if current.get(name) == info and alias_state(info) == "missing":
+            remove_alias(name)
+            print(f"Removed alias: {name}")
     return 0
 
 
