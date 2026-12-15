@@ -44,6 +44,7 @@ xts runs `.xts` files only through aliases. The 2.0.0 built-ins are:
 
 - `xts alias add <file-or-url> --name <name>`, `xts alias list`, `xts alias remove <name>`, `xts alias refresh <name>` (xts caches the file, so refresh after editing it).
 - `xts validate <file>`: run it after any `.xts` change.
+- Once a day xts checks every alias for updates: its file, the URLs under its top-level `sources:` (following `.xts` sources into theirs), and its top-level `check` command; it reports on stderr only. `xts alias list --check` shows the same; `XTS_NO_UPDATE_CHECK=1` turns it off.
 - `xts create`: interactively create an `.xts` file.
 - `xts demo`: interactive demo.
 

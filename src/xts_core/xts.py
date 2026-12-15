@@ -250,7 +250,11 @@ class XTS():
         if isinstance(node, dict):
             for key, value in node.items():
                 node_path = f'{path}/{key}'
-                if key == 'command':
+                if path == 'root' and key == 'sources':
+                    if not (isinstance(value, list)
+                            and all(isinstance(url, str) and xts_alias._is_url(url) for url in value)):
+                        raise ValueError(f'Invalid sources at "{node_path}": expected a list of URLs')
+                elif key == 'command':
                     self._validate_command_value(value, node_path)
                 elif isinstance(value, list):
                     raise ValueError(

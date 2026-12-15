@@ -58,7 +58,9 @@ Refresh:
 
 Update check:
 - Once a day, any xts command checks every alias: a file whose source has
-  changed, and anything the alias's own top-level `check` command prints
+  changed, any URL it lists under `sources:` (and, for an .xts URL, that
+  file's own sources) whose content differs from when the alias was added
+  or refreshed, and anything the alias's own top-level `check` command prints
   (for example skills it installed that have moved). It prints them on
   stderr and never changes the command's output or exit code.
   XTS_NO_UPDATE_CHECK=1 turns it off.
@@ -90,6 +92,7 @@ CACHE_DIR = os.path.expanduser("~/.xts/cache")
 ALIAS_FILE = os.path.expanduser("~/.xts/aliases.json")
 CHECK_INTERVAL = 24 * 60 * 60
 CHECK_TIMEOUT = 30
+MAX_SOURCE_DEPTH = 5
 
 def _get_cached_path(alias_info) -> str:
     """
@@ -278,7 +281,81 @@ def add_alias(name: str, cached_path: str, source: str) -> None:
         "cached_path": cached_path,
         "source": source
     }
+    try:
+        with open(cached_path, encoding="utf-8") as f:
+            sources = snapshot_sources(f.read())
+    except OSError:
+        sources = {}
+    if sources:
+        aliases[name]["sources"] = sources
     save_aliases(aliases)
+
+
+def _declared_sources(xts_text: str) -> list[str]:
+    """The URLs an .xts file lists under its top-level `sources:`."""
+    try:
+        data = yaml.safe_load(xts_text)
+    except yaml.YAMLError:
+        return []
+    declared = data.get("sources") if isinstance(data, dict) else None
+    if not isinstance(declared, list):
+        return []
+    return [url for url in declared if isinstance(url, str) and _is_url(url)]
+
+
+def snapshot_sources(xts_text: str) -> dict:
+    """
+    Hash every URL an .xts file declares under `sources:`.
+
+    A source that is itself an .xts file is followed into its own
+    `sources:`, so the whole tree is covered; each URL is fetched once,
+    and the walk stops MAX_SOURCE_DEPTH files deep.
+
+    Returns:
+        dict: {url: sha256 of its content, or None when it can't be reached}.
+    """
+    found = {}
+    pending = [(url, 1) for url in _declared_sources(xts_text)]
+    while pending:
+        url, depth = pending.pop(0)
+        if url in found:
+            continue
+        try:
+            response = requests.get(url, timeout=10)
+            response.raise_for_status()
+        except requests.RequestException:
+            found[url] = None
+            continue
+        found[url] = hashlib.sha256(response.content).hexdigest()
+        if depth < MAX_SOURCE_DEPTH and urlparse(url).path.endswith(".xts"):
+            text = response.content.decode("utf-8", "replace")
+            pending.extend((child, depth + 1) for child in _declared_sources(text))
+    return found
+
+
+def sources_state(alias_info) -> dict:
+    """
+    Compare an alias's sources now with when it was added or refreshed.
+
+    Returns:
+        dict: {url: 'changed', 'new' or 'unreachable'} for each source that
+        is not as recorded; an unreachable one is never counted as current.
+    """
+    recorded = alias_info.get("sources", {}) if isinstance(alias_info, dict) else {}
+    try:
+        with open(_get_cached_path(alias_info), encoding="utf-8") as f:
+            current = snapshot_sources(f.read())
+    except OSError:
+        return {}
+    states = {}
+    for url, digest in current.items():
+        if digest is None:
+            states[url] = "unreachable"
+        elif url not in recorded:
+            states[url] = "new"
+        elif recorded[url] != digest:
+            states[url] = "changed"
+    return states
 
 
 def alias_state(alias_info, check_url: bool = False) -> str:
@@ -344,6 +421,8 @@ def list_aliases(check_urls: bool = False) -> None:
         mark = f" [bold]({state})[/bold]" if state else ""
         utils.info(f"[bold]{k}[/bold]{mark} [default]->[/default] {_get_source(v)}")
         if check_urls:
+            for url, source_state in sources_state(v).items():
+                utils.info(f"  {url} ({source_state})")
             for line in run_alias_check(v):
                 utils.info(f"  {line}")
 
@@ -387,6 +466,10 @@ def updates_needed() -> list[str]:
     for name, info in sorted(load_aliases().items()):
         if alias_state(info, check_url=True) == "changed":
             lines.append(f"{name}: its file has changed. Run: xts alias refresh {name}")
+        for url, state in sources_state(info).items():
+            if state != "unreachable":  # offline must stay quiet
+                lines.append(f"{name}: {url} has {'changed' if state == 'changed' else 'been added'}. "
+                             f"Run: xts alias refresh {name}")
         lines.extend(f"{name}: {line}" for line in run_alias_check(info))
     return lines
 

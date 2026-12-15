@@ -333,3 +333,98 @@ def test_check_command_runs_by_hand_too(run, tmp_path):
     add_checked(run, tmp_path, "echo by-hand")
     code, out, _ = run("core", "check")
     assert "by-hand" in out
+
+
+class Web:
+    """A stand-in web: {url: body}; a missing URL is unreachable."""
+
+    def __init__(self, pages):
+        self.pages = pages
+        self.fetched = []
+
+    def get(self, url, timeout=None):
+        self.fetched.append(url)
+        if url not in self.pages:
+            raise xts_alias.requests.ConnectionError(url)
+        reply = Reply(self.pages[url])
+        reply.content = self.pages[url].encode("utf-8")
+        return reply
+
+
+SKILL = "https://raw.githubusercontent.com/o/r/develop/skills/xts/SKILL.md"
+CHILD = "https://raw.githubusercontent.com/o/r/develop/child.xts"
+WITH_SOURCES = "sources:\n%s\nrun:\n  hi:\n    command: echo hi\n"
+
+
+def add_with_sources(run, tmp_path, *urls, name="tree"):
+    path = tmp_path / f"{name}.xts"
+    path.write_text(WITH_SOURCES % "\n".join(f"  - {u}" for u in urls), encoding="utf-8")
+    assert run("alias", "add", path, "--name", name)[0] == 0
+    return path
+
+
+def test_sources_snapshot_taken_on_add(run, tmp_path, monkeypatch):
+    web = Web({SKILL: "v1"})
+    monkeypatch.setattr(xts_alias.requests, "get", web.get)
+    add_with_sources(run, tmp_path, SKILL)
+    assert list(xts_alias.load_aliases()["tree"]["sources"]) == [SKILL]
+    assert xts_alias.sources_state(xts_alias.load_aliases()["tree"]) == {}
+
+
+def test_changed_source_reported_until_refresh(run, tmp_path, monkeypatch):
+    web = Web({SKILL: "v1"})
+    monkeypatch.setattr(xts_alias.requests, "get", web.get)
+    add_with_sources(run, tmp_path, SKILL)
+    web.pages[SKILL] = "v2"
+    assert xts_alias.updates_needed() == [f"tree: {SKILL} has changed. Run: xts alias refresh tree"]
+    assert run("alias", "refresh", "tree")[0] == 0
+    assert xts_alias.updates_needed() == []
+
+
+def test_xts_source_followed_into_its_own_sources(run, tmp_path, monkeypatch):
+    web = Web({CHILD: WITH_SOURCES % f"  - {SKILL}", SKILL: "v1"})
+    monkeypatch.setattr(xts_alias.requests, "get", web.get)
+    add_with_sources(run, tmp_path, CHILD)
+    assert set(xts_alias.load_aliases()["tree"]["sources"]) == {CHILD, SKILL}
+    web.pages[SKILL] = "v2"
+    assert xts_alias.sources_state(xts_alias.load_aliases()["tree"]) == {SKILL: "changed"}
+
+
+def test_source_tree_cycle_fetched_once(run, tmp_path, monkeypatch):
+    web = Web({CHILD: WITH_SOURCES % f"  - {CHILD}"})
+    monkeypatch.setattr(xts_alias.requests, "get", web.get)
+    add_with_sources(run, tmp_path, CHILD)
+    assert web.fetched.count(CHILD) == 1
+
+
+def test_source_tree_depth_is_limited(run, tmp_path, monkeypatch):
+    chain = [f"https://host/{i}.xts" for i in range(10)]
+    pages = {url: WITH_SOURCES % f"  - {chain[i + 1]}" for i, url in enumerate(chain[:-1])}
+    pages[chain[-1]] = "run:\n  hi:\n    command: echo hi\n"
+    monkeypatch.setattr(xts_alias.requests, "get", Web(pages).get)
+    add_with_sources(run, tmp_path, chain[0])
+    assert len(xts_alias.load_aliases()["tree"]["sources"]) == xts_alias.MAX_SOURCE_DEPTH
+
+
+def test_unreachable_source_quiet_in_notice_but_shown_in_check(run, tmp_path, monkeypatch):
+    web = Web({SKILL: "v1"})
+    monkeypatch.setattr(xts_alias.requests, "get", web.get)
+    add_with_sources(run, tmp_path, SKILL)
+    del web.pages[SKILL]
+    assert xts_alias.updates_needed() == []
+    code, out, _ = run("alias", "list", "--check")
+    assert f"{SKILL} (unreachable)" in out
+
+
+def test_validate_rejects_sources_that_are_not_urls(run, tmp_path):
+    bad = tmp_path / "bad.xts"
+    bad.write_text("sources:\n  - not-a-url\nrun:\n  hi:\n    command: echo hi\n", encoding="utf-8")
+    code, out, _ = run("validate", bad)
+    assert code == 1
+    assert "expected a list of URLs" in out
+
+
+def test_validate_accepts_sources(run, tmp_path):
+    good = tmp_path / "good.xts"
+    good.write_text(WITH_SOURCES % f"  - {SKILL}", encoding="utf-8")
+    assert run("validate", good)[0] == 0

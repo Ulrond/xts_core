@@ -103,6 +103,45 @@ xts alias list
 
 An alias whose local file has been edited is marked `(changed)`, and one whose file has gone is marked `(missing)`. Running a changed alias prints a warning and uses the copy you added. Add `--check` to also check aliases added from a URL.
 
+### Knowing When an Alias Is Out of Date
+
+An alias runs the copy of its `.xts` file you added. The file can change after that, and so can anything it pulls in: a skill, a script, another `.xts`. xts checks all of these for you **once a day**, the first time you run any xts command, and tells you in one short message:
+
+```text
+$ xts alias list
+xts: updates available (checked once a day; xts alias list --check shows them again):
+  core: https://raw.githubusercontent.com/rdkcentral/xts_core/develop/skills/xts/SKILL.md has changed. Run: xts alias refresh core
+  core: xts has moved 1a2b3c4 → 4d5e6f7. Run: xts core skills update
+...
+```
+
+It checks three things for every alias:
+
+```mermaid
+flowchart TD
+    A["Your alias<br/>(core)"] --> F["1. Its .xts file<br/>has the file at its URL or path changed?"]
+    A --> S["2. Its sources:<br/>has any URL it lists changed?"]
+    S --> X["another .xts in sources:<br/>its own sources are checked too"]
+    A --> C["3. Its check command<br/>anything it says needs updating"]
+```
+
+1. **The `.xts` file itself.** Is the file at the URL or path you added it from still the same?
+2. **Its `sources:`.** Every URL the file lists under `sources:` is fingerprinted when you add or refresh the alias, and compared once a day. If a source is itself an `.xts` file, its own `sources:` are checked too, so the whole tree is covered.
+3. **Its `check` command.** If the file has a top-level `check` command, xts runs it, and anything it prints is shown. Use it for state only the alias knows, such as which skills it installed and whether they have moved. You can run it yourself, too: `xts <alias> check`.
+
+```yaml
+sources:                       # what this file depends on: any URL, a file or a folder
+  - https://raw.githubusercontent.com/rdkcentral/xts_core/develop/skills/xts/SKILL.md
+  - https://api.github.com/repos/rdkcentral/ut-raft/contents/skills/ut-raft?ref=develop
+check:
+  description: Say what needs updating; print nothing when all is current
+  command: ./check-skills.sh
+```
+
+A GitHub folder is watched through its API URL (`https://api.github.com/repos/<owner>/<repo>/contents/<folder>?ref=<branch>`), which changes whenever any file in it does.
+
+The message goes to stderr, so it never changes a command's output or exit code. When you are offline, or a check fails, it stays quiet. `xts alias list --check` shows the same at any time, including sources it could not reach. Set `XTS_NO_UPDATE_CHECK=1` to turn the daily check off.
+
 ### Removing Aliases with Missing Files
 ```bash
 xts alias clean        # lists them, then asks
