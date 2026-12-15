@@ -428,3 +428,14 @@ def test_validate_accepts_sources(run, tmp_path):
     good = tmp_path / "good.xts"
     good.write_text(WITH_SOURCES % f"  - {SKILL}", encoding="utf-8")
     assert run("validate", good)[0] == 0
+
+
+@pytest.mark.parametrize("body", [b"run: \xff\xfe", b"when: 2026-13-45\n"])
+def test_broken_file_never_crashes_add_check_or_sources(run, tmp_path, checking, body):
+    path = tmp_path / "broken.xts"
+    path.write_bytes(body)
+    info = {"cached_path": str(path), "source": str(path)}
+    xts_alias.add_alias("broken", str(path), str(path))
+    assert "sources" not in xts_alias.load_aliases()["broken"]
+    assert xts_alias.run_alias_check(info) == []
+    assert xts_alias.sources_state(info) == {}
