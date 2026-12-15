@@ -28,6 +28,7 @@ Golden legacy files: examples/*.xts and test/golden/allocator.xts, copied
 unchanged from rdkcentral/xts_allocator_server (branch
 feature/28-task-bish-bash-bosh, commit a309f76) with its command_groups.
 """
+import io
 import os
 import sys
 from pathlib import Path
@@ -40,7 +41,8 @@ sys.path.append(os.path.join(os.path.dirname(__file__), '../src'))
 from xts_core import xts_alias, xts_format
 from xts_core.xts import XTS
 from xts_core.xts_alias import add_alias
-from xts_core.xts_credentials import CredentialError, resolve_credentials
+from xts_core.xts_credentials import (CredentialError, MaskingStream, masked_output,
+                                      resolve_credentials)
 from xts_core.xts_migrate import migrate_text, run_migrate
 
 REPO = Path(__file__).resolve().parent.parent
@@ -586,6 +588,60 @@ def test_credential_reaches_command_and_is_masked(tmp_path, monkeypatch, aliases
     assert (tmp_path / 'seen').read_text() == 's3cr3t-value'
     assert 's3cr3t-value' not in out + err
     assert 'token=***' in out
+
+
+MULTILINE = 'first-secret-line\nsecond-secret-line\nthird-secret-line'
+
+
+@pytest.mark.parametrize('command', [
+    'printf "%s\\n" "$XTS_TEST_TOKEN"',
+    'printf "%s" "$XTS_TEST_TOKEN"',
+    'printf "%s\\n" "$XTS_TEST_TOKEN" >&2',
+    'printf "%s\\n" "$XTS_TEST_TOKEN" | head -2',
+    'printf "%s\\n" "$XTS_TEST_TOKEN" | sed "s/^/  /"',
+])
+@pytest.mark.parametrize('newline', ['\n', '\r\n'], ids=['lf', 'crlf'])
+def test_multiline_credential_is_masked(tmp_path, monkeypatch, aliases, capfd, command, newline):
+    monkeypatch.setenv('XTS_TEST_TOKEN', MULTILINE.replace('\n', newline))
+    path = write(tmp_path, yaml.safe_dump({
+        'credentials': {'XTS_TEST_TOKEN': {'from': 'env'}},
+        'run': {'show': {'command': ['echo before', command, 'echo after']}}}))
+    assert run_alias(monkeypatch, aliases, path, ['run', 'show']) == 0
+    out, err = capfd.readouterr()
+    assert 'secret-line' not in out + err
+    assert '***' in out + err
+    assert out.startswith('before\n') and out.endswith('after\n')
+
+
+def masked(chunks, secrets):
+    stream = io.StringIO()
+    masking = MaskingStream(stream, secrets)
+    for chunk in chunks:
+        assert masking.write(chunk) == len(chunk)
+    masking.finish()
+    return stream.getvalue()
+
+
+@pytest.mark.parametrize('chunks, secrets, expected', [
+    (['a s3c', 'r3t b'], ['s3cr3t'], 'a *** b'),
+    (list('x s3cr3t y'), ['s3cr3t'], 'x *** y'),
+    (['ends in s3c'], ['s3cr3t'], 'ends in s3c'),
+    (['s3cs3cr', '3t'], ['s3cr3t'], 's3c***'),
+    (['abc', 'def abc!'], ['abc', 'abcdef'], '*** ***!'),
+    (['abc', 'dex'], ['abc', 'abcdef'], '***dex'),
+    (['aXa', 'Xa'], ['aXa'], '***Xa'),
+    (['plain\n', 'text\n'], ['s3cr3t'], 'plain\ntext\n'),
+])
+def test_masking_works_across_writes(chunks, secrets, expected):
+    assert masked(chunks, secrets) == expected
+
+
+def test_masked_output_flushes_held_text_when_the_block_fails(capsys):
+    with pytest.raises(RuntimeError):
+        with masked_output(['s3cr3t']):
+            sys.stdout.write('kept s3c')
+            raise RuntimeError
+    assert capsys.readouterr().out == 'kept s3c'
 
 
 def test_credential_from_file_is_injected(tmp_path, monkeypatch, aliases, capfd):

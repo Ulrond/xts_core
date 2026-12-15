@@ -37,10 +37,15 @@ Values are never written to messages or logs.
 
 import contextlib
 import os
+import re
 import sys
 from pathlib import Path
 
 MASK = '***'
+
+#: Lines of a multi-line secret shorter than this are not masked alone, so
+#: a lone brace in a JSON key does not mask every brace in the output.
+MIN_LINE = 8
 
 
 class CredentialError(RuntimeError):
@@ -121,28 +126,100 @@ def inject_credentials(values: dict, environ=None) -> None:
         environ[name] = value
 
 
+def _mask_values(secrets) -> list[str]:
+    """Every text to mask for these secrets, longest first.
+
+    Besides each whole value: the value with the newlines a text stream
+    gives it, the value without surrounding blank space, and each long
+    enough line of a multi-line value, so printing part of a key or
+    indenting it does not show it.
+    """
+    values = set()
+    for secret in secrets:
+        if not secret:
+            continue
+        text = secret.replace('\r\n', '\n').replace('\r', '\n')
+        values.update((secret, text, text.strip()))
+        lines = [line.strip() for line in text.strip().split('\n')]
+        if len(lines) > 1:
+            values.update(line for line in lines if len(line) >= MIN_LINE)
+    values.discard('')
+    return sorted(values, key=lambda value: (-len(value), value))
+
+
+class _Masker:
+    """Mask values in text that arrives in pieces."""
+
+    def __init__(self, secrets):
+        self._values = _mask_values(secrets)
+        self._pattern = re.compile('|'.join(re.escape(value) for value in self._values))
+        self._held = ''
+
+    def _hold_from(self, text: str, start: int) -> int:
+        """Where the end of text may be the start of a longer value."""
+        longest = len(self._values[0])
+        for index in range(max(start, len(text) - longest + 1), len(text)):
+            tail = text[index:]
+            if any(len(value) > len(tail) and value.startswith(tail) for value in self._values):
+                return index
+        return len(text)
+
+    def feed(self, text: str) -> str:
+        """Return the text that is safe to show, holding back the rest."""
+        if not self._values:
+            return text
+        text = self._held + text
+        out = []
+        position = 0
+        while True:
+            hold = self._hold_from(text, position)
+            match = self._pattern.search(text, position)
+            if match is None or match.start() >= hold:
+                break
+            out += [text[position:match.start()], MASK]
+            position = match.end()
+        out.append(text[position:hold])
+        self._held = text[hold:]
+        return ''.join(out)
+
+    def finish(self) -> str:
+        """Return what was held back, masked: no more text will come."""
+        held, self._held = self._held, ''
+        return self._pattern.sub(MASK, held) if self._values else held
+
+
 def mask(text: str, secrets) -> str:
     """Replace every secret in text with ``***``, longest first."""
     if not isinstance(text, str):
         return text
-    for secret in sorted((s for s in secrets if s), key=len, reverse=True):
-        text = text.replace(secret, MASK)
-    return text
+    masker = _Masker(secrets)
+    return masker.feed(text) + masker.finish()
 
 
 class MaskingStream:
-    """A text stream that masks secrets in everything written to it."""
+    """A text stream that masks secrets in everything written to it.
+
+    yaml_runner writes a command's output a line at a time, so a secret can
+    span several writes. Text that may be the start of one is held until
+    the next write settles it, or until ``finish``.
+    """
 
     def __init__(self, stream, secrets):
         self._stream = stream
-        self._secrets = [s for s in secrets if s]
+        self._masker = _Masker(secrets)
 
     def write(self, text):
-        return self._stream.write(mask(text, self._secrets))
+        self._stream.write(self._masker.feed(text))
+        return len(text)
 
     def writelines(self, lines):
         for line in lines:
             self.write(line)
+
+    def finish(self):
+        """Write out what is still held, masked."""
+        self._stream.write(self._masker.finish())
+        self._stream.flush()
 
     def __getattr__(self, name):
         return getattr(self._stream, name)
@@ -156,9 +233,11 @@ def masked_output(secrets):
         yield
         return
     original_out, original_err = sys.stdout, sys.stderr
-    sys.stdout = MaskingStream(original_out, secrets)
-    sys.stderr = MaskingStream(original_err, secrets)
+    masking = [MaskingStream(original_out, secrets), MaskingStream(original_err, secrets)]
+    sys.stdout, sys.stderr = masking
     try:
         yield
     finally:
         sys.stdout, sys.stderr = original_out, original_err
+        for stream in masking:
+            stream.finish()
