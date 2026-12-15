@@ -101,6 +101,14 @@ All XTS usage is now via **aliases**. You must add an alias for each .xts file (
 xts alias list
 ```
 
+An alias whose local file has been edited is marked `(changed)`, and one whose file has gone is marked `(missing)`. Running a changed alias prints a warning and uses the copy you added. Add `--check` to also check aliases added from a URL.
+
+### Removing Aliases with Missing Files
+```bash
+xts alias clean        # lists them, then asks
+xts alias clean --yes  # does not ask
+```
+
 ### Removing an Alias
 
 ```sh

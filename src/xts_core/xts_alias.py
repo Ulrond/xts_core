@@ -25,7 +25,8 @@
 Alias management for XTS.
 
 Commands:
-  xts alias list
+  xts alias list [--check]
+  xts alias clean [--yes]
   xts alias <path|url|dir> [--name <name>]
   xts alias add <path|url|dir> [--name <name>]
   xts alias remove <name>
@@ -268,13 +269,79 @@ def add_alias(name: str, cached_path: str, source: str) -> None:
     save_aliases(aliases)
 
 
-def list_aliases() -> None:
+def alias_state(alias_info, check_url: bool = False) -> str:
+    """
+    Compare an alias's cached copy with its source.
+
+    Args:
+        alias_info: The alias's entry from load_aliases().
+        check_url (bool): Download a URL source to compare it.
+
+    Returns:
+        str: 'up to date', 'changed', 'missing', 'unreachable', or '' when
+             there is nothing to compare.
+    """
+    source, cached = _get_source(alias_info), Path(_get_cached_path(alias_info))
+    if not cached.is_file():
+        return "missing"
+    if source == str(cached):
+        return ""  # migrated alias: the original source is unknown
+    if not _is_url(source):
+        try:
+            same = Path(source).read_bytes() == cached.read_bytes()
+        except OSError:
+            return "missing"
+        return "up to date" if same else "changed"
+    if not check_url:
+        return ""
+    try:
+        response = requests.get(source, timeout=10)
+        response.raise_for_status()
+    except requests.RequestException:
+        return "unreachable"
+    return "up to date" if response.text.encode("utf-8") == cached.read_bytes() else "changed"
+
+
+def list_aliases(check_urls: bool = False) -> None:
+    """Print every alias and its source, marking the ones that need attention."""
     aliases = load_aliases()
     if not aliases:
         utils.warning('No aliases added')
     for k, v in sorted(aliases.items()):
-        source = _get_source(v)
-        utils.info(f"[bold]{k}[/bold] [default]->[/default] {source}")
+        state = alias_state(v, check_urls)
+        if state == "up to date" and not check_urls:
+            state = ""
+        mark = f" [bold]({state})[/bold]" if state else ""
+        utils.info(f"[bold]{k}[/bold]{mark} [default]->[/default] {_get_source(v)}")
+
+
+def clean_aliases(assume_yes: bool = False) -> int:
+    """
+    Remove the aliases whose local source or cached file is missing.
+
+    Returns:
+        int: 0 when nothing is left to clean, 1 when the user said no.
+    """
+    missing = [name for name, info in sorted(load_aliases().items())
+               if alias_state(info) == "missing"]
+    if not missing:
+        print("No aliases to clean")
+        return 0
+    print("These aliases have a missing file:")
+    for name in missing:
+        print(f"  {name} -> {_get_source(load_aliases()[name])}")
+    if not assume_yes:
+        try:
+            answer = input("Remove them? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Nothing removed. Use --yes to remove them without asking.")
+            return 1
+    for name in missing:
+        remove_alias(name)
+        print(f"Removed alias: {name}")
+    return 0
 
 
 def remove_alias(name: str) -> bool:
@@ -290,7 +357,11 @@ def remove_alias(name: str) -> bool:
     cached_path = _get_cached_path(alias_info)
     del aliases[name] 
     save_aliases(aliases)
-    
+
+    # two names for the same file share one cached copy
+    if any(_get_cached_path(other) == cached_path for other in aliases.values()):
+        return True
+
     # remove cached file if it's inside ~/.xts/cache
     try:
         cache_root = Path(CACHE_DIR).expanduser().resolve()
@@ -424,7 +495,14 @@ def refresh_alias(alias_name: str) -> tuple[str, str]:
 def setup_alias_parser(parser:XTSArgumentParser):
     subparsers = parser.add_subparsers(dest='alias_action')
     list_parser = subparsers.add_parser('list',
-                                        help='List all aliases.')
+                                        help='List all aliases, marking changed and missing files.')
+    list_parser.add_argument('--check',
+                             action='store_true',
+                             help='Also check aliases added from a URL.')
+    clean_parser = subparsers.add_parser('clean', help='Remove aliases whose file is missing.')
+    clean_parser.add_argument('--yes',
+                              action='store_true',
+                              help='Remove them without asking.')
     remove_parser = subparsers.add_parser('remove', aliases=['rm'], help='Remove an alias.')
     remove_parser.add_argument('alias',
                                 action='store',
@@ -452,7 +530,8 @@ def run_alias_builtin(alias_parser) -> int:
     Built-in alias CLI.
 
     Supported:
-      xts alias list
+      xts alias list [--check]
+      xts alias clean [--yes]
       xts alias help
       xts alias remove <name>
       xts alias refresh <name>
@@ -468,8 +547,11 @@ def run_alias_builtin(alias_parser) -> int:
     action = args_dict.get('alias_action')
     match action:
         case 'list':
-            list_aliases()
+            list_aliases(args_dict.get('check', False))
             return 0
+
+        case 'clean':
+            return clean_aliases(args_dict.get('yes', False))
     
         case'remove'|'rm':
             if remove_alias(args_dict.get('alias')):

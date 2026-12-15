@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+#** *****************************************************************************
+# *
+# * If not stated otherwise in this file or this component's LICENSE file the
+# * following copyright and licenses apply:
+# *
+# * Copyright 2026 RDK Management
+# *
+# * Licensed under the Apache License, Version 2.0 (the "License");
+# * you may not use this file except in compliance with the License.
+# * You may obtain a copy of the License at
+# *
+# *
+# http://www.apache.org/licenses/LICENSE-2.0
+# *
+# * Unless required by applicable law or agreed to in writing, software
+# * distributed under the License is distributed on an "AS IS" BASIS,
+# * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# * See the License for the specific language governing permissions and
+# * limitations under the License.
+# *
+#* ******************************************************************************
+
+import sys
+
+import pytest
+
+from xts_core import xts_alias
+from xts_core.xts import XTS
+
+GOOD = "run:\n  hi:\n    command: echo %s\n"
+
+
+@pytest.fixture
+def run(monkeypatch, tmp_path, capfd):
+    """Run xts against an empty home and return (code, stdout, stderr)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("COLUMNS", "300")
+    monkeypatch.setattr(xts_alias, "CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(xts_alias, "ALIAS_FILE", str(tmp_path / "aliases.json"))
+
+    def _run(*args):
+        monkeypatch.setattr(sys, "argv", ["xts", *map(str, args)])
+        with pytest.raises(SystemExit) as result:
+            XTS().run()
+        out, err = capfd.readouterr()
+        return result.value.code, out, err
+
+    return _run
+
+
+class Reply:
+    """A stand-in for a requests response."""
+
+    def __init__(self, text):
+        self.text = text
+
+    def raise_for_status(self):
+        pass
+
+
+@pytest.fixture
+def sources(run, tmp_path):
+    """Add one alias for each state a local file can be in."""
+    files = {name: tmp_path / f"{name}.xts" for name in ("same", "edited", "gone")}
+    for name, path in files.items():
+        path.write_text(GOOD % name, encoding="utf-8")
+        assert run("alias", "add", path)[0] == 0
+    files["edited"].write_text(GOOD % "new", encoding="utf-8")
+    files["gone"].unlink()
+    return files
+
+
+def no_network(*_args, **_kwargs):
+    raise AssertionError("made a network call")
+
+
+def test_list_marks_changed_and_missing_files_without_the_network(run, sources, monkeypatch):
+    (cached := sources["same"].with_name("web.xts")).write_text(GOOD % "web", encoding="utf-8")
+    xts_alias.add_alias("web", str(cached), "http://host/web.xts")
+    monkeypatch.setattr(xts_alias.requests, "get", no_network)
+    code, out, _ = run("alias", "list")
+    assert code == 0
+    assert [line.split(" ->")[0] for line in out.splitlines()] == [
+        "edited (changed)", "gone (missing)", "same", "web"]
+
+
+@pytest.mark.parametrize("reply, state", [
+    (GOOD % "web", "up to date"),
+    (GOOD % "newer", "changed"),
+    (None, "unreachable"),
+])
+def test_list_check_reports_the_state_of_a_url(run, monkeypatch, reply, state):
+    monkeypatch.setattr(xts_alias.requests, "get", lambda *_a, **_k: Reply(GOOD % "web"))
+    run("alias", "add", "http://host/web.xts")
+
+    def get(*_args, **_kwargs):
+        if reply is None:
+            raise xts_alias.requests.ConnectionError()
+        return Reply(reply)
+
+    monkeypatch.setattr(xts_alias.requests, "get", get)
+    before = xts_alias.load_aliases()
+    assert f"web ({state}) ->" in run("alias", "list", "--check")[1]
+    assert xts_alias.load_aliases() == before
+
+
+def test_a_changed_alias_warns_and_runs_the_copy_that_was_added(run, sources):
+    code, out, err = run("edited", "run", "hi")
+    assert (code, out) == (0, "edited\n")
+    assert len(err.splitlines()) == 1 and "xts alias refresh edited" in err
+
+
+@pytest.mark.parametrize("name", ["same", "gone"])
+def test_other_aliases_run_without_a_warning(run, sources, name):
+    assert run(name, "run", "hi") == (0, f"{name}\n", "")
+
+
+@pytest.mark.parametrize("answer", ["", "n", EOFError()])
+def test_clean_removes_nothing_without_a_yes(run, sources, monkeypatch, answer):
+    def reply(_prompt=""):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr("builtins.input", reply)
+    assert run("alias", "clean")[0] == 1
+    assert set(xts_alias.load_aliases()) == {"same", "edited", "gone"}
+
+
+def test_clean_yes_removes_only_aliases_with_a_missing_file(run, sources, monkeypatch):
+    (cached := sources["same"].with_name("web.xts")).write_text(GOOD % "web", encoding="utf-8")
+    xts_alias.add_alias("web", str(cached), "http://unreachable/web.xts")
+    xts_alias.add_alias("lost", "/nowhere/lost.xts", "http://host/lost.xts")
+    monkeypatch.setattr(xts_alias.requests, "get", no_network)
+    assert run("alias", "clean", "--yes")[0] == 0
+    assert set(xts_alias.load_aliases()) == {"same", "edited", "web"}
+    assert run("alias", "clean")[:2] == (0, "No aliases to clean\n")
+
+
+def test_removing_one_of_two_names_for_a_file_keeps_the_other_working(run, sources):
+    run("alias", "add", sources["same"], "--name", "twin")
+    assert run("alias", "remove", "twin")[0] == 0
+    assert run("same", "run", "hi")[:2] == (0, "same\n")

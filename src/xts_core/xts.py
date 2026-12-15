@@ -316,6 +316,10 @@ class XTS():
     
     def _run_yaml_runner(self, alias:str, arguments:list[str]):
         resolved_xts_path = xts_alias.resolve_alias_to_xts_path(alias)
+        if (not os.getenv('_XTS_COMPLETE')
+                and xts_alias.alias_state(xts_alias.load_aliases().get(alias)) == 'changed'):
+            print(f'warning: the file for "{alias}" has changed. '
+                  f'To use the new version: xts alias refresh {alias}', file=sys.stderr)
         # load xts config remove alias name from argv before parsing
         self.xts_config = resolved_xts_path
         try:
