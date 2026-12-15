@@ -234,7 +234,7 @@ Every other key is metadata: it may hold a scalar, list or map, tools can read i
 
 `--yes` goes before the alias (`xts --yes myalias device flash`) or anywhere after a destructive command. Without `--yes` and without a terminal to ask on, a destructive command is refused. Any other option goes after the command: one placed before it is refused and nothing runs. `xts <alias> <group> <command> --help` shows help without asking or needing credentials.
 
-Credential sources: `from: env` reads the variable of the same name (or `var:`), `from: file` reads `path:`, and `from: keyring` reads the system keyring (`service:`, default `xts`; `username:`, default the credential name).
+Credential sources: `from: env` reads the variable of the same name (or `var:`), `from: file` reads `path:`, and `from: keyring` reads the system keyring (`service:`, default `xts`; `username:`, default the credential name). A declared credential that is not found (an optional one) is removed from the command's environment, so the command never inherits an unmasked value of that name from your shell.
 
 A legacy file that breaks these rules still runs, with a warning, and keeps the `safety` and `credentials` it declares correctly; a command whose `credentials` are malformed is refused, as they could not be masked. A file that declares `schema:` must pass them all.
 

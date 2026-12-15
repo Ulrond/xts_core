@@ -399,7 +399,7 @@ class XTS():
             values = resolve_credentials(credentials)
         except CredentialError as exc:
             error(escape(str(exc)))
-        inject_credentials(values)
+        inject_credentials(values, declared=credentials)
         unapplied = document.unapplied_keys(run_path)
         if unapplied:
             warning(f'{", ".join(unapplied)}: accepted but not applied yet; '

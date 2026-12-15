@@ -41,8 +41,8 @@ sys.path.append(os.path.join(os.path.dirname(__file__), '../src'))
 from xts_core import xts_alias, xts_format
 from xts_core.xts import XTS
 from xts_core.xts_alias import add_alias
-from xts_core.xts_credentials import (CredentialError, MaskingStream, masked_output,
-                                      resolve_credentials)
+from xts_core.xts_credentials import (CredentialError, MaskingStream, inject_credentials,
+                                      masked_output, resolve_credentials)
 from xts_core.xts_migrate import migrate_text, run_migrate
 
 REPO = Path(__file__).resolve().parent.parent
@@ -706,6 +706,27 @@ def test_credential_secret_masked_in_xts_errors(tmp_path, monkeypatch, aliases, 
     run_alias(monkeypatch, aliases, path, ['run', 'show', 'zzsecretzz'])
     out, err = capfd.readouterr()
     assert 'zzsecretzz' not in out + err
+
+
+@pytest.mark.parametrize('spec', [
+    '{from: env, var: XTS_OTHER, required: false}',
+    '{from: file, path: /nonexistent/xts-key, required: false}',
+])
+def test_unresolved_credential_is_not_inherited_from_the_shell(tmp_path, monkeypatch, aliases, capfd, spec):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('XTS_TEST_TOKEN', 'exported-s3cr3t')
+    monkeypatch.delenv('XTS_OTHER', raising=False)
+    path = write(tmp_path, f'credentials:\n  XTS_TEST_TOKEN: {spec}\n'
+                           'run:\n  show:\n    command: echo "token=[$XTS_TEST_TOKEN]"\n')
+    assert run_alias(monkeypatch, aliases, path, ['run', 'show']) == 0
+    out, err = capfd.readouterr()
+    assert 'token=[]' in out and 'exported-s3cr3t' not in out + err
+
+
+def test_inject_removes_declared_names_that_did_not_resolve():
+    environ = {'A': 'stale', 'B': 'stale', 'KEEP': 'x'}
+    inject_credentials({'B': 'new'}, environ, declared=['A', 'B'])
+    assert environ == {'B': 'new', 'KEEP': 'x'}
 
 
 def test_optional_credential_may_be_missing():

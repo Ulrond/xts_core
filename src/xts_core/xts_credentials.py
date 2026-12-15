@@ -119,9 +119,16 @@ def resolve_credentials(specs: dict, environ=None) -> dict:
     return values
 
 
-def inject_credentials(values: dict, environ=None) -> None:
-    """Put credential values in the environment the command inherits."""
+def inject_credentials(values: dict, environ=None, declared=()) -> None:
+    """Put credential values in the environment the command inherits.
+
+    A declared name that did not resolve is taken out of it, so the command
+    cannot inherit an unmasked value of that name from the caller's shell.
+    """
     environ = os.environ if environ is None else environ
+    for name in declared:
+        if name not in values:
+            environ.pop(name, None)
     for name, value in values.items():
         environ[name] = value
 
