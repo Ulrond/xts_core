@@ -770,6 +770,15 @@ def test_env_declared_command_runs_with_notice(tmp_path, monkeypatch, aliases, c
     assert 'hi' in out and 'not applied yet' in err
 
 
+def test_timeout_alone_gives_the_notice(tmp_path, monkeypatch, aliases, capfd):
+    path = write(tmp_path, 'run:\n  hi:\n    command: echo hi\n    timeout: 5\n  lo:\n    command: echo lo\n')
+    assert run_alias(monkeypatch, aliases, path, ['run', 'hi']) == 0
+    err = capfd.readouterr().err
+    assert 'timeout' in err and 'not applied yet' in err
+    assert run_xts(monkeypatch, ['t', 'run', 'lo']) == 0
+    assert 'not applied yet' not in capfd.readouterr().err
+
+
 @pytest.mark.parametrize('text', [
     'env: {1A: x}\n', 'env: {A: [1]}\n', 'env: [A]\n', 'env: {A: null}\n',
     'env_file: []\n', 'env_file: {a: b}\n',

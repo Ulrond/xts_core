@@ -394,9 +394,10 @@ class XTS():
         except CredentialError as exc:
             error(escape(str(exc)))
         inject_credentials(values)
-        if document.uses_env(run_path):
-            warning('env, env_file and exports in this file are accepted but not applied yet; '
-                    'they take effect when xts moves to yaml_runner 2.4 (xts_core #81).',
+        unapplied = document.unapplied_keys(run_path)
+        if unapplied:
+            warning(f'{", ".join(unapplied)}: accepted but not applied yet; '
+                    'takes effect when xts moves to yaml_runner 2.4 (xts_core #81).',
                     stderr=True)
         return arguments, list(values.values())
 

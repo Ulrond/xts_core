@@ -219,11 +219,16 @@ class XtsDocument:
             files.extend(node.env_file)
         return files
 
-    def uses_env(self, path: tuple) -> bool:
-        """True when the command has env, env_file or exports declared."""
+    def unapplied_keys(self, path: tuple) -> list[str]:
+        """Keys declared for a command that xts accepts but does not apply yet."""
         command = self.commands.get(tuple(path))
-        return bool(self.effective_env(path) or self.effective_env_files(path)
-                    or (command is not None and command.exports))
+        declared = {
+            'env': self.effective_env(path),
+            'env_file': self.effective_env_files(path),
+            'exports': command is not None and command.exports,
+            'timeout': command is not None and command.timeout,
+        }
+        return [key for key, value in declared.items() if value]
 
     def find_command(self, args: list[str]) -> tuple[tuple, bool]:
         """Walk the command-line arguments down the groups to a command.
