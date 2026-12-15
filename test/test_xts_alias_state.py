@@ -152,6 +152,35 @@ def test_clean_keeps_an_alias_whose_file_cannot_be_read(run, sources, monkeypatc
     assert set(xts_alias.load_aliases()) == {"same", "edited"}
 
 
+def test_an_unreadable_cache_folder_is_reported_not_a_crash(run, sources, monkeypatch):
+    real_open = open
+
+    def denied(path, *args, **kwargs):
+        if str(path).startswith(xts_alias.CACHE_DIR):
+            raise PermissionError(path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", denied)
+    states = {line.split(" ->")[0] for line in run("alias", "list", "--check")[1].splitlines()}
+    assert states == {"same (unreadable)", "edited (unreadable)", "gone (unreadable)"}
+    run("alias", "clean", "--yes")
+    assert set(xts_alias.load_aliases()) == {"same", "edited", "gone"}
+
+
+def test_an_unreadable_copy_of_a_url_is_reported_by_check(run, monkeypatch):
+    monkeypatch.setattr(xts_alias.requests, "get", lambda *_a, **_k: Reply(GOOD % "web"))
+    run("alias", "add", "http://host/web.xts")
+    read_bytes = xts_alias.Path.read_bytes
+
+    def denied(path):
+        if str(path).startswith(xts_alias.CACHE_DIR):
+            raise PermissionError(path)
+        return read_bytes(path)
+
+    monkeypatch.setattr(xts_alias.Path, "read_bytes", denied)
+    assert "web (unreadable) ->" in run("alias", "list", "--check")[1]
+
+
 def test_removing_one_of_two_names_for_a_file_keeps_the_other_working(run, sources):
     run("alias", "add", sources["same"], "--name", "twin")
     assert run("alias", "remove", "twin")[0] == 0

@@ -282,10 +282,11 @@ def alias_state(alias_info, check_url: bool = False) -> str:
              or '' when there is nothing to compare.
     """
     source, cached = _get_source(alias_info), Path(_get_cached_path(alias_info))
-    if not cached.is_file():
-        return "missing"
     if source == str(cached):
-        return ""  # migrated alias: the original source is unknown
+        return "" if _readable(cached) == "ok" else _readable(cached)  # source unknown
+    cached_state = _readable(cached)
+    if cached_state != "ok":
+        return cached_state
     if not _is_url(source):
         try:
             same = Path(source).read_bytes() == cached.read_bytes()
@@ -301,7 +302,22 @@ def alias_state(alias_info, check_url: bool = False) -> str:
         response.raise_for_status()
     except requests.RequestException:
         return "unreachable"
-    return "up to date" if response.text.encode("utf-8") == cached.read_bytes() else "changed"
+    try:
+        same = response.text.encode("utf-8") == cached.read_bytes()
+    except OSError:
+        return "unreadable"
+    return "up to date" if same else "changed"
+
+
+def _readable(path: Path) -> str:
+    """Return 'ok', 'missing' or 'unreadable' for a cached copy."""
+    try:
+        with open(path, "rb"):
+            return "ok"
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        return "missing"
+    except OSError:
+        return "unreadable"
 
 
 def list_aliases(check_urls: bool = False) -> None:
