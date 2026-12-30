@@ -42,7 +42,7 @@ XTS is a flexible, declarative command orchestration system for embedded and dev
 - **CLI Access:** Use `xts <alias> <group> <command>` to execute defined commands directly.
 - **Plugin Support:** Extend XTS with Python plugins (see `src/xts_core/plugins`).
 - **Resource Awareness:** Integrates with external tools (e.g., Allocator Client) for hardware resource management.
-- **Linux Support:** Designed for Linux environments (Python 3.10+ required).
+- **Linux and macOS:** Runs on both (Python 3.10+ required).
 
 ## Use Cases
 
@@ -55,20 +55,16 @@ XTS is a flexible, declarative command orchestration system for embedded and dev
 
 ### Requirements
 - Python 3.10 or above
-- Linux OS
+- Linux or macOS. The Python that comes with macOS is older: install one with `brew install python` or [uv](https://docs.astral.sh/uv/)
 
 ### Install Steps
 ```sh
 pip install git+https://github.com/rdkcentral/xts_core.git@master
 xts-install
 ```
-After installation, the `xts` binary is placed in `$HOME/.xts/bin/`. Add this to your PATH:
+`xts-install` places the `xts` binary in `$HOME/.xts/bin/` and adds that folder and tab completion to bash or zsh. Open a new terminal to use them. In another shell, add the folder to your PATH:
 ```sh
 export PATH="$HOME/.xts/bin:$PATH"
-```
-To make this permanent:
-```sh
-echo 'export PATH="$HOME/.xts/bin:$PATH"' >> ~/.bashrc
 ```
 
 ## Alias Management & Usage
@@ -205,6 +201,25 @@ To see available commands for an alias:
 xts myalias --help
 ```
 
+### Options for Running a Command
+
+These go before the alias name:
+
+| Option | Effect |
+|---|---|
+| `--dry-run` | Print the shell commands that would run, with passthrough arguments filled in, and run nothing. Needs no confirmation or credentials |
+| `--json` | Print the result as JSON on stdout: alias, command, arguments, exit code, duration and each shell line's stdout, stderr and timing. The command's own output goes to stderr. Credentials show as `***`. Works with `--dry-run` |
+| `--timeout SECONDS` | Stop each shell line that runs longer than this, with everything it started. xts exits 124 |
+| `--hang-after SECONDS` | Stop each shell line that prints nothing for this long. xts exits 124 |
+| `--yes` | Run a command marked destructive without asking |
+
+```sh
+xts --dry-run myalias run hello_world
+xts --json --timeout 600 myalias test core
+```
+
+Options after the command name belong to the command. Lines a command prints starting `XTS-PROGRESS` or `XTS-HEARTBEAT` go to stderr, and an `XTS-EXPORT NAME=value` line sets `NAME` for the commands after it in the same list; it isn't printed.
+
 ### Menus
 
 `xts` lists your aliases and the built-in commands. `xts <alias>` and `xts <alias> <group>` list what is inside, and exit with code 2 because no command ran; add `--help` to exit with 0. A group is marked `▸` with how many commands it holds.
@@ -326,15 +341,16 @@ Every other key is metadata: it may hold a scalar, list or map, tools can read i
 | `requires` | top level | `{xts: ">=2.1.0", python: [...]}` | xts refuses to add, refresh or run the file when its version does not match |
 | `command` | command | string, or list run in order | Makes the map a command |
 | `description` | group, command | string | Help text |
-| `params` | command | `{passthrough: true}` | Arguments after the command replace `$@` |
+| `params` | command | `{passthrough: true}` | Arguments after the command become its shell arguments: write `"$@"` to pass them on with their quoting |
 | `safety` | file, group, command | `safe` or `destructive` | A destructive command asks before it runs and is marked `(destructive)` in help; `--yes` skips the question |
 | `credentials` | file, group, command | `{NAME: {from: env\|file\|keyring, required: true}}` | Checked before the command runs, put in its environment, shown as `***` in output |
 | `inputs` | command | list of `{name, type, required, help}` | Describes the command's parameters for agents and tools |
-| `timeout` | command | seconds | Accepted; enforced with yaml_runner 2.4 ([#81](https://github.com/rdkcentral/xts_core/issues/81)) |
-| `env`, `env_file` | file, group, command | `{NAME: value}`; path or list of paths | Accepted; applied with yaml_runner 2.4 ([#81](https://github.com/rdkcentral/xts_core/issues/81)) |
-| `exports` | command | list of variable names | Accepted; applied with yaml_runner 2.4 ([#81](https://github.com/rdkcentral/xts_core/issues/81)) |
+| `timeout` | command | seconds | Each shell line of the command is stopped after this long, with everything it started; xts exits 124. `--timeout` overrides it |
+| `env`, `env_file` | file, group, command | `{NAME: value}`; path or list of paths | Set for the command; inner levels override outer ones, and `${VAR}` expands. `env_file` paths are read from the `.xts` file's folder |
+| `functions` | file | `name: {command: text}` | Reusable snippets for yaml_runner, used inside a command as `{{name}}`. Not commands themselves, and not listed as commands |
+| `exports` | command | list of variable names | Names the variables the command sets with `XTS-EXPORT NAME=value` lines, for readers and tools. Every such line sets its variable for the commands after it in the same list |
 
-`--yes` goes before the alias (`xts --yes myalias device flash`) or anywhere after a destructive command. Without `--yes` and without a terminal to ask on, a destructive command is refused. Any other option goes after the command: one placed before it is refused and nothing runs. `xts <alias> <group> <command> --help` shows help without asking or needing credentials.
+`--yes` goes before the alias (`xts --yes myalias device flash`) or anywhere after a destructive command. Without `--yes` and without a terminal to ask on, a destructive command is refused. `--dry-run`, `--json`, `--timeout` and `--hang-after` go before the alias. Any other option goes after the command: one placed between the alias and the command is refused and nothing runs. `xts <alias> <group> <command> --help` shows help without asking or needing credentials.
 
 Credential sources: `from: env` reads the variable of the same name (or `var:`), `from: file` reads `path:` as it is, dropping only one line ending at the end, and `from: keyring` reads the system keyring (`service:`, default `xts`; `username:`, default the credential name). A declared credential that is not found (an optional one) is removed from the command's environment, so the command never inherits an unmasked value of that name from your shell.
 
