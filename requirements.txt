@@ -1,4 +1,4 @@
 rich>=13.7.1
-yaml_runner @ git+https://github.com/rdkcentral/yaml_runner.git@4f874143e1217c7ddd43f2a7203e9c1c2b90d424
+yaml_runner @ git+https://github.com/rdkcentral/yaml_runner.git@09b92f968f0fc4b208509d5f18c6b9e57d37b0f6
 pyinstaller>=6.12.0
 requests>=2.32.3
