@@ -313,4 +313,4 @@ def test_pyproject_and_requirements_pin_one_yaml_runner():
     requirements = pin.findall((REPO / 'requirements.txt').read_text())
     assert len(pyproject) == len(requirements) == 1
     assert pyproject == requirements
-    assert pyproject[0].endswith('@2.4.0')
+    assert pyproject[0].endswith('@4f874143e1217c7ddd43f2a7203e9c1c2b90d424')
